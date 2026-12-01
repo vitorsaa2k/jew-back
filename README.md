@@ -1,0 +1,95 @@
+# jew-back
+
+Backend for a single-shop jewelry e-commerce and production management platform.
+
+Stack: Node.js, TypeScript, Hono, PostgreSQL, Prisma, Zod, Vitest, Docker.
+
+## Prerequisites
+
+- Node.js 24+
+- npm
+- Docker Desktop (for PostgreSQL)
+
+## Quick start
+
+```bash
+npm install
+Copy-Item .env.example .env
+docker compose up -d db
+npm run prisma:generate
+npm run prisma:migrate:deploy
+npm run dev
+```
+
+Health check:
+
+```bash
+curl http://localhost:3000/api/v1/health
+```
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Start the API with watch mode |
+| `npm run build` | Generate Prisma client and compile TypeScript |
+| `npm start` | Run the compiled server from `dist/` |
+| `npm run typecheck` | Type-check without emitting |
+| `npm test` | Run the unit and route tests |
+| `npm run test:watch` | Run unit and route tests in watch mode |
+| `npm run test:integration` | Run PostgreSQL integration tests |
+| `npm run prisma:generate` | Generate the Prisma client |
+| `npm run prisma:validate` | Validate the Prisma schema |
+| `npm run prisma:migrate` | Create/apply development migrations |
+| `npm run prisma:migrate:deploy` | Apply committed migrations |
+| `npm run prisma:studio` | Open Prisma Studio |
+
+## Database
+
+Docker Compose runs PostgreSQL 17 on host port `5433` (port `5432` is often occupied by a local PostgreSQL installation).
+
+```bash
+docker compose up -d db
+npm run prisma:migrate:deploy
+```
+
+Environment variables live in `.env`; see `.env.example`. The database URL must be a PostgreSQL connection string. `DEFAULT_CURRENCY` controls storefront pricing and defaults to `BRL`.
+
+Integration tests use a separate database. Create `jew_test`, apply migrations, then run the suite:
+
+```bash
+docker exec jew-back-db psql -U jew -d postgres -c "CREATE DATABASE jew_test"
+$env:DATABASE_URL='postgresql://jew:jew_dev_password@localhost:5433/jew_test?schema=public'
+npm run prisma:migrate:deploy
+npm run test:integration
+```
+
+Override the default test database with `TEST_DATABASE_URL`.
+
+## Current API surface
+
+- Health: `GET /api/v1/health`
+- Auth: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
+- Employees: `POST`, `GET /api/v1/employees`, `PATCH /api/v1/employees/:id`
+- Materials: public read, manager writes, purity management
+- Categories: public read, manager writes
+- Products: public read with live prices, manager writes and soft archive
+- Pricing: manager metal rates and rules, public and staff price calculation
+
+See [API contract](docs/api-contract.md) for request and response details.
+
+## Docker image
+
+```bash
+docker build -t jew-back:latest .
+docker run --rm -p 3000:3000 --env-file .env jew-back:latest
+```
+
+Migrations are not applied by the runtime image. Run `npm run prisma:migrate:deploy` from the host or CI before starting the container.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [API contract](docs/api-contract.md)
+- [Decisions](docs/decisions.md)
+- [Progress](docs/progress.md)

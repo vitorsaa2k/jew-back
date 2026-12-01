@@ -1,0 +1,480 @@
+# API Contract
+
+Base path: `/api/v1`
+
+All responses are JSON. Dates use ISO 8601 UTC strings. Monetary, metal-weight, purity-factor and margin values are serialized as decimal strings, never JSON numbers.
+
+## Success envelope
+
+```json
+{
+  "success": true,
+  "data": {},
+  "message": "Operation completed successfully"
+}
+```
+
+## Error envelope
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request",
+    "details": [
+      {
+        "path": "body.name",
+        "message": "Required",
+        "code": "invalid_type"
+      }
+    ]
+  }
+}
+```
+
+`details` is present for validation failures and omitted otherwise.
+
+## Error codes
+
+| Code | HTTP status | Meaning |
+| --- | --- | --- |
+| `VALIDATION_ERROR` | 400 | Invalid body, query, params or JSON |
+| `UNAUTHORIZED` | 401 | Authentication required or invalid |
+| `FORBIDDEN` | 403 | Authenticated but not allowed |
+| `NOT_FOUND` | 404 | Resource or route does not exist |
+| `CONFLICT` | 409 | State conflict, duplicate resource |
+| `INTERNAL_ERROR` | 500 | Unexpected server failure |
+| `DATABASE_ERROR` | 500 | Reserved for mapped database failures |
+| `SERVICE_UNAVAILABLE` | 503 | Dependency unavailable, such as a missing metal rate |
+
+Internal error messages are replaced with `Internal server error` when `NODE_ENV=production`.
+
+## Permissions
+
+| Permission | Roles | Used by |
+| --- | --- | --- |
+| `materials:manage` | OWNER, MANAGER | Material and purity writes; inactive material reads |
+| `products:manage` | OWNER, MANAGER | Category and product writes; unpublished/archived reads |
+| `pricing:manage` | OWNER, MANAGER | Metal-rate and pricing-rule endpoints; staff calculation breakdown |
+
+Public reads require no authentication. Optional authentication grants staff-only read options when the session is valid.
+
+## Health
+
+### GET /api/v1/health
+
+Liveness check. Does not query the database.
+
+Response `200`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "status": "ok",
+    "uptime": 12.34,
+    "timestamp": "2026-11-24T19:13:26.633Z"
+  },
+  "message": "Service is healthy"
+}
+```
+
+## Materials
+
+Material object:
+
+```json
+{
+  "id": "uuid",
+  "code": "GOLD",
+  "name": "Gold",
+  "isActive": true,
+  "purities": [
+    {
+      "id": "uuid",
+      "code": "18K",
+      "name": "18 Karat Gold",
+      "factor": "0.7500",
+      "isActive": true
+    }
+  ],
+  "createdAt": "2026-11-27T00:00:00.000Z",
+  "updatedAt": "2026-11-27T00:00:00.000Z"
+}
+```
+
+### GET /api/v1/materials
+
+Query: `includeInactive=true|false` (default `false`).
+
+Public requests return active materials and active purities. `includeInactive=true` requires `materials:manage`.
+
+### GET /api/v1/materials/:id
+
+Returns one material. Supports `includeInactive`.
+
+### POST /api/v1/materials
+
+Requires `materials:manage`.
+
+```json
+{
+  "code": "PLATINUM",
+  "name": "Platinum"
+}
+```
+
+Response `201` with `{ "material": ... }`.
+
+### PATCH /api/v1/materials/:id
+
+Requires `materials:manage`. Body accepts `name` and/or `isActive`.
+
+### POST /api/v1/materials/:id/purities
+
+Requires `materials:manage`.
+
+```json
+{
+  "code": "950",
+  "name": "Platinum 950",
+  "factor": "0.9500"
+}
+```
+
+The factor must be greater than zero and at most one. Purity codes are unique per material.
+
+### PATCH /api/v1/materials/:id/purities/:purityId
+
+Requires `materials:manage`. Body accepts `name`, `factor` and/or `isActive`.
+
+## Categories
+
+Category object: `id`, `name`, `slug`, `description`, `isActive`, `createdAt`, `updatedAt`.
+
+### GET /api/v1/categories
+
+Query: `includeInactive=true|false` (default `false`). `includeInactive=true` requires `products:manage`.
+
+### GET /api/v1/categories/:id
+
+Returns one category. Supports `includeInactive`.
+
+### POST /api/v1/categories
+
+Requires `products:manage`.
+
+```json
+{
+  "name": "Rings",
+  "slug": "rings",
+  "description": "Optional text"
+}
+```
+
+Slugs use lowercase letters, numbers and hyphens. Name and slug are unique.
+
+### PATCH /api/v1/categories/:id
+
+Requires `products:manage`. Body accepts `name`, `slug`, `description` (nullable) and/or `isActive`.
+
+### DELETE /api/v1/categories/:id
+
+Requires `products:manage`. Returns `409` while products reference the category.
+
+## Products
+
+Product list query:
+
+| Parameter | Default | Rules |
+| --- | --- | --- |
+| `page` | `1` | Integer, minimum 1 |
+| `pageSize` | `20` | Integer, 1-100 |
+| `categoryId` | none | UUID |
+| `productType` | none | `FIXED_PRICE`, `MATERIAL_BASED` or `CUSTOM_ORDER` |
+| `includeUnpublished` | `false` | Requires `products:manage` |
+| `includeArchived` | `false` | Requires `products:manage` |
+
+Public list results contain published, non-archived products only. Staff list results include unpublished products by default and include archived products only with `includeArchived=true`.
+
+Public product object:
+
+```json
+{
+  "id": "uuid",
+  "name": "Gold Ring",
+  "description": null,
+  "category": { "id": "uuid", "name": "Rings", "slug": "rings" },
+  "productType": "MATERIAL_BASED",
+  "estimatedProductionDays": 10,
+  "images": [
+    {
+      "id": "uuid",
+      "url": "https://example.com/ring.jpg",
+      "altText": "Gold ring",
+      "sortOrder": 0
+    }
+  ],
+  "variants": [
+    {
+      "id": "uuid",
+      "name": "18K Size 16",
+      "material": { "id": "uuid", "code": "GOLD", "name": "Gold" },
+      "purity": {
+        "id": "uuid",
+        "code": "18K",
+        "name": "18 Karat Gold",
+        "factor": "0.7500"
+      },
+      "availableSizes": ["16"],
+      "estimatedWeightGrams": "10.0000",
+      "price": { "currency": "BRL", "amount": "3857.00" },
+      "priceOnRequest": false,
+      "priceUnavailable": false
+    }
+  ],
+  "createdAt": "2026-11-27T00:00:00.000Z",
+  "updatedAt": "2026-11-27T00:00:00.000Z"
+}
+```
+
+Public variant price states:
+
+- `price` present: live calculated or fixed unit price.
+- `priceOnRequest: true`: custom order without a fixed price.
+- `priceUnavailable: true`: missing rate or invalid pricing configuration. The product remains visible.
+
+Public products never expose internal costs, margins, rule identifiers, rate identifiers or calculation breakdowns.
+
+Admin product objects add `categoryId`, `category.isActive`, `isPublished`, `isArchived`, image timestamps, variant `materialId`, `purityId`, `fixedPrice`, `pricingRuleId`, `isActive` and variant timestamps.
+
+### GET /api/v1/products
+
+Returns `{ items, pagination }`, where pagination is `page`, `pageSize`, `total`, `totalPages`.
+
+### GET /api/v1/products/:id
+
+Query: `includeArchived=true|false` (default `false`, requires `products:manage`).
+
+Public requests return `404` for unpublished or archived products. Staff requests receive the admin object.
+
+### POST /api/v1/products
+
+Requires `products:manage`.
+
+```json
+{
+  "name": "Gold Ring",
+  "description": "Optional text",
+  "categoryId": "uuid",
+  "productType": "MATERIAL_BASED",
+  "isPublished": true,
+  "estimatedProductionDays": 10,
+  "images": [
+    { "url": "https://example.com/ring.jpg", "altText": "Gold ring", "sortOrder": 0 }
+  ],
+  "variants": [
+    {
+      "name": "18K Size 16",
+      "materialId": "uuid",
+      "purityId": "uuid",
+      "availableSizes": ["16"],
+      "estimatedWeightGrams": "10",
+      "fixedPrice": null,
+      "pricingRuleId": null,
+      "isActive": true
+    }
+  ]
+}
+```
+
+Defaults: `isPublished=false`, `images=[]`, `variants=[]`, `availableSizes=[]`, variant `isActive=true`, `sortOrder=0`.
+
+Variant rules:
+
+- `FIXED_PRICE` products require at least one active variant, and every active variant needs a positive `fixedPrice`.
+- `MATERIAL_BASED` products require at least one active variant, and every active variant needs `materialId`, `purityId` and a positive `estimatedWeightGrams`.
+- `CUSTOM_ORDER` products may have no priced variant. A variant without a fixed price is sold as price-on-request.
+- A purity must belong to the selected material.
+- A supplied `pricingRuleId` must exist.
+- A variant `fixedPrice` takes precedence over rule-based calculation.
+
+### PATCH /api/v1/products/:id
+
+Requires `products:manage`. Accepts any create field. When `images` or `variants` is present, that collection is replaced atomically. `description` and `estimatedProductionDays` accept `null`.
+
+### DELETE /api/v1/products/:id
+
+Requires `products:manage`. Soft-archives the product and unpublishes it. The record remains for historical references.
+
+## Pricing
+
+### GET /api/v1/pricing/rates
+
+Requires `pricing:manage`.
+
+Query: `materialId`, `currency`, `from`, `to`, `page` (default `1`), `pageSize` (default `20`, maximum `100`).
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "uuid",
+      "materialId": "uuid",
+      "material": { "id": "uuid", "code": "GOLD", "name": "Gold" },
+      "pricePerGram": "400.0000",
+      "currency": "BRL",
+      "source": "manual",
+      "recordedAt": "2026-11-27T00:00:00.000Z",
+      "isManual": true,
+      "createdAt": "2026-11-27T00:00:00.000Z"
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+### POST /api/v1/pricing/rates
+
+Requires `pricing:manage`.
+
+```json
+{
+  "materialId": "uuid",
+  "pricePerGram": "400.00",
+  "currency": "BRL",
+  "source": "manual",
+  "recordedAt": "2026-11-27T00:00:00.000Z"
+}
+```
+
+Defaults: `currency=DEFAULT_CURRENCY`, `source=manual`, `recordedAt=now`. Rates are append-only.
+
+### GET /api/v1/pricing/rules
+
+Requires `pricing:manage`. Query: `includeInactive=true|false` (default `false`).
+
+### GET /api/v1/pricing/rules/:id
+
+Requires `pricing:manage`.
+
+Pricing rule object:
+
+```json
+{
+  "id": "uuid",
+  "name": "Global Pricing",
+  "materialLossAllowance": "0.0500",
+  "laborCost": "50.0000",
+  "additionalCosts": "10.0000",
+  "marginPercentage": "0.2000",
+  "manualAdjustment": "5.0000",
+  "isActive": true,
+  "productId": null,
+  "categoryId": null,
+  "scope": "GLOBAL",
+  "createdAt": "2026-11-27T00:00:00.000Z",
+  "updatedAt": "2026-11-27T00:00:00.000Z"
+}
+```
+
+### POST /api/v1/pricing/rules
+
+Requires `pricing:manage`.
+
+```json
+{
+  "name": "Rings Pricing",
+  "materialLossAllowance": "0.05",
+  "laborCost": "50",
+  "additionalCosts": "10",
+  "marginPercentage": "0.2",
+  "manualAdjustment": "5",
+  "isActive": true,
+  "productId": null,
+  "categoryId": "uuid"
+}
+```
+
+Defaults are zero for all money and percentage fields and `isActive=true`. A rule targets a product, a category or the global scope, never both a product and a category. Only one active rule may exist per scope.
+
+### PATCH /api/v1/pricing/rules/:id
+
+Requires `pricing:manage`. Accepts rule fields. `productId` and `categoryId` accept `null`.
+
+### POST /api/v1/pricing/calculate
+
+Optional authentication. Body:
+
+```json
+{
+  "productVariantId": "uuid",
+  "quantity": 1
+}
+```
+
+`quantity` is an integer from 1 to 100 and defaults to 1. Public callers can calculate published, non-archived variants only. Staff with `pricing:manage` or `products:manage` can calculate unpublished and archived variants and receive internal details.
+
+Public response `200`:
+
+```json
+{
+  "calculation": {
+    "productId": "uuid",
+    "variantId": "uuid",
+    "quantity": 1,
+    "currency": "BRL",
+    "priceSource": "MATERIAL_BASED",
+    "unitPrice": "3857.00",
+    "totalPrice": "3857.00",
+    "priceOnRequest": false,
+    "calculatedAt": "2026-11-27T00:00:00.000Z"
+  }
+}
+```
+
+`priceSource` is `FIXED_PRICE`, `MATERIAL_BASED` or `null` for price-on-request.
+
+Staff response adds `breakdown`, `rateId`, `rateRecordedAt`, `rateSource`, `pricingRuleId` and `pricingRuleName`. Material breakdowns expose weight, reference rate, purity factor, loss, metal cost, labor, additional costs, base cost, margin, adjustment, unrounded price, rounded price, total, currency fraction digits and rounding mode.
+
+`404` is returned for unknown variants or public requests for hidden variants. `503 SERVICE_UNAVAILABLE` is returned when the latest metal rate is missing.
+
+## Pricing formula
+
+```text
+metalCost = weightGrams * referencePricePerGram * purityFactor * (1 + materialLossAllowance)
+baseCost = metalCost + laborCost + additionalCosts
+unroundedUnitPrice = baseCost * (1 + marginPercentage) + manualAdjustment
+unitPrice = round(unroundedUnitPrice, currencyFractionDigits, HALF_UP)
+totalPrice = unitPrice * quantity
+```
+
+The margin is a markup on cost, not a gross-margin percentage. Fixed-price variants bypass the formula.
+
+Rule resolution order: variant rule, product rule, category rule, global rule. The latest rate uses `recordedAt <= now` for the variant material and default currency.
+
+## Conventions
+
+- Use plural nouns and standard REST methods.
+- Pagination uses `page` and `pageSize` query parameters with a documented maximum.
+- Prices, weights, purity and totals are decimal strings. Clients must not compute authoritative totals.
+- Public endpoints expose only customer-safe product fields. Costs and margins remain internal.
+- Authorization and ownership checks are enforced server-side; request bodies never grant permissions or prices.
+- Breaking changes require a new API version prefix.
+
+## Unknown routes
+
+Any unmatched path returns `404`:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "Route GET /api/v1/unknown not found"
+  }
+}
+```

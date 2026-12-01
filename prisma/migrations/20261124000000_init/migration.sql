@@ -1,0 +1,2 @@
+-- Baseline migration created in Phase 1.
+-- Business tables are introduced in later phases.

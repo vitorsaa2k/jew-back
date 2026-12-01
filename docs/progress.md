@@ -1,0 +1,265 @@
+# Progress
+
+## Phase 1 — Project foundation and infrastructure
+
+Status: complete (2026-11-24)
+
+### Completed
+
+- npm project scripts for dev, build, start, typecheck, tests and Prisma workflows.
+- TypeScript strict mode with ESM/NodeNext and `.ts` import rewriting.
+- Hono application factory with `/api/v1` grouping.
+- `GET /api/v1/health` liveness endpoint.
+- Centralized error handling, structured error envelope and not-found handler.
+- CORS from `FRONTEND_URL`, security headers and request logging.
+- Zod environment validation with fail-fast startup.
+- Prisma 7.10.1 configuration, PostgreSQL datasource and generated client.
+- Prisma client singleton with `PrismaPg` adapter, startup connectivity check and graceful shutdown.
+- Dockerfile (multi-stage) and Docker Compose PostgreSQL service on host port `5433`.
+- `.env.example`, Docker ignore rules and updated git ignore rules.
+- Vitest configuration and 22 tests covering env validation, health, 404, error mapping and validation helpers.
+- Documentation: architecture, API contract, decisions, progress.
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:generate` | Client generated to `src/generated/prisma` |
+| `npm run typecheck` | Passed |
+| `npm test` | 4 files, 22 tests passed |
+| `npm run build` | Passed, emitted `dist/server.js` |
+| `docker compose up -d db` | PostgreSQL healthy |
+| `npm run prisma:migrate:deploy` | Baseline migration applied |
+| `node dist/server.js` + health request | `200`, success envelope |
+| Unknown route request | `404`, `NOT_FOUND` envelope |
+| `docker build -t jew-back:phase1 .` | Image built |
+
+### Current endpoints
+
+- `GET /api/v1/health`
+
+### Known limitations
+
+- No business tables, authentication, catalog, pricing, orders or production features.
+- Baseline migration is intentionally empty; first real migration arrives in Phase 2.
+- No readiness endpoint that checks database health.
+- No request IDs, structured JSON logging, rate limiting or API documentation UI.
+- Docker Compose runs PostgreSQL only; the API runs locally or as the standalone Docker image.
+- `npm audit` reports a high-severity ReDoS advisory in `effect`, a Prisma CLI (development) transitive dependency. No Prisma 7 fix exists; production image excludes dev dependencies. See ADR-011.
+- Tests are unit/integration tests without a live database. Database integration tests start in Phase 2.
+- Graceful shutdown handlers are implemented but not automated in tests.
+
+### Commands
+
+```bash
+npm install
+docker compose up -d db
+npm run prisma:generate
+npm run prisma:migrate:deploy
+npm run dev
+curl http://localhost:3000/api/v1/health
+```
+
+Production build:
+
+```bash
+npm run build
+npm start
+```
+
+Docker image:
+
+```bash
+docker build -t jew-back:phase1 .
+docker run --rm -p 3000:3000 --env-file .env jew-back:phase1
+```
+
+### Phase 1 handoff
+
+- Add the first business models and migration (users, roles, customers or catalog baseline).
+- Introduce Argon2id password hashing and authentication/session handling.
+- Add database integration tests.
+- Add request IDs and structured logging if observability work begins.
+- Keep Decimal-only arithmetic and server-side authorization rules.
+
+## Phase 2 — Authentication and authorization
+
+Status: complete (2026-11-27)
+
+### Completed
+
+- Added `User` and `Session` Prisma models with UUID identifiers, `Role` enum (`OWNER`, `MANAGER`, `EMPLOYEE`, `CUSTOMER`), active status, timestamps, indexes and constraints.
+- Enforced database invariants: unique normalized email, lowercase email check, single-owner partial unique index and cascading session deletion when a user is removed.
+- Added migration `20261124193737_auth_users_sessions`.
+- Implemented Argon2id password hashing (19 MiB memory, 2 iterations, parallelism 1) with constant-work login for unknown emails.
+- Implemented session-based authentication: 256-bit random tokens, HMAC-SHA256 token hashes stored in the database, configurable TTL, expiration validation, revocation on logout and session invalidation when an account is deactivated.
+- Added HttpOnly session cookies with configurable name, SameSite, domain and TTL. Cookies are Secure by default in production, and `SameSite=None` requires Secure.
+- Added role and permission catalog plus `createRequireAuth`, `createRequireRole`, `createRequirePermission` and `assertOwnership` helpers.
+- Added `POST /api/v1/auth/register` (customers only; role escalation rejected), `POST /api/v1/auth/login`, `POST /api/v1/auth/logout` and `GET /api/v1/auth/me`.
+- Added employee management foundation: `POST /api/v1/employees`, `GET /api/v1/employees` and `PATCH /api/v1/employees/:id`. Managers can create and manage employees only; owners can also create and manage managers. Self-deactivation is blocked and deactivation revokes all sessions.
+- Added `npm run bootstrap:owner`, a CLI that reads `OWNER_NAME`, `OWNER_EMAIL` and `OWNER_PASSWORD` from the environment and refuses a second owner.
+- Configured CORS with `credentials: true` restricted to `FRONTEND_URL`; global security headers remain enabled.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Login and logout work | Met | Auth route tests cover login, logout, cookie clearing and session revocation. |
+| Sessions persist correctly | Met | Sessions are stored in PostgreSQL; validation resolves the user and rejects expired or inactive sessions. |
+| Passwords are never stored in plaintext | Met | Argon2id hashes only; password hashes are excluded from API responses. |
+| Public registration creates customers only | Met | Registration service hardcodes `CUSTOMER`; route test rejects a supplied `OWNER` role. |
+| Owner bootstrap works | Met | Owner service tests cover creation, duplicate-owner refusal and duplicate-email refusal. |
+| Role restrictions are enforced on the backend | Met | Permission middleware and employee service tests cover OWNER, MANAGER, EMPLOYEE and CUSTOMER behavior. |
+| Protected routes reject unauthenticated requests | Met | `/auth/me` and `/employees` tests return `401` without a session. |
+| Tests cover authentication and authorization | Met | 116 tests across 18 files. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run typecheck` | Passed |
+| `npm test` | 18 files, 116 tests passed |
+| `npm run build` | Passed, emitted `dist/server.js` |
+
+### Current endpoints
+
+- `GET /api/v1/health`
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/me`
+- `POST /api/v1/employees`
+- `GET /api/v1/employees`
+- `PATCH /api/v1/employees/:id`
+
+### Known limitations
+
+- Docker was unavailable during verification, so the Phase 2 migration was not applied and no live PostgreSQL smoke test ran. Route and service tests use in-memory repositories.
+- Employee onboarding creates accounts with a password directly; there is no email invitation flow.
+- No rate limiting, MFA, email verification, password reset, account lockout, CSRF token or audit log yet. Cookie security relies on HttpOnly and SameSite.
+- Production task and customer/order ownership checks are not wired to endpoints because those domains are out of Phase 2 scope. `assertOwnership` is available for those modules.
+- `docs/architecture.md`, `docs/api-contract.md` and `README.md` described the Phase 1 surface during Phase 2; Phase 3 updated them.
+
+### Commands
+
+```bash
+docker compose up -d db
+npm run prisma:generate
+npm run prisma:migrate:deploy
+```
+
+Owner bootstrap (environment variables must be set first):
+
+```bash
+npm run bootstrap:owner
+```
+
+Development server:
+
+```bash
+npm run dev
+```
+
+### Next phase handoff
+
+- Implement catalog, materials and pricing, then orders and quotations.
+- Add live PostgreSQL integration tests and exercise migrations against a disposable database.
+- Apply ownership checks to customer orders, quotations and employee production tasks as those domains arrive.
+- Add rate limiting, password reset, email verification, audit logging and invitation-based employee onboarding.
+- Keep Decimal-only arithmetic and server-side authorization rules.
+
+## Phase 3 — Materials, catalog and pricing
+
+Status: complete (2026-11-27)
+
+### Completed
+
+- Added `ProductType` enum and `Material`, `MaterialPurity`, `MetalRate`, `ProductCategory`, `Product`, `ProductImage`, `ProductVariant` and `PricingRule` models with UUID identifiers, indexes and relations.
+- Added migration `20261127132745_phase3_catalog_pricing` with domain checks, one-active-rule-per-scope partial unique indexes and seeded Gold, Silver and five purity factors.
+- Added `DEFAULT_CURRENCY` configuration, defaulting to `BRL`.
+- Added Decimal money helpers: decimal-string schemas, API serialization, currency minor-unit lookup and `ROUND_HALF_UP` rounding.
+- Added material and purity management: public reads, staff inactive reads, manager writes and uniqueness checks.
+- Added category management: public reads, staff inactive reads, manager CRUD and delete protection while products reference the category.
+- Added append-only metal-rate history: manager record and paginated list with material, currency and date filters.
+- Added pricing rules: global, category or product scope; one active rule per scope; manager CRUD with constraint translation.
+- Added a pure pricing engine and orchestration service with fixed-price, material-based and price-on-request outcomes.
+- Added product catalog with images, variants, publication and soft archive; public responses calculate live prices and hide internal cost data.
+- Added `POST /api/v1/pricing/calculate` with optional authentication, public output and staff breakdown.
+- Added in-memory repositories for all new modules plus route tests.
+- Added a PostgreSQL integration suite, `vitest.integration.config.ts` and `npm run test:integration`.
+- Updated architecture, API contract, decisions, README and environment example.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Materials and purities are manageable | Met | Route tests cover create, update, inactive filtering and validation. |
+| Categories support safe CRUD | Met | Route tests cover duplicate rejection, inactive filtering and deletion. |
+| Metal rates keep history | Met | Rate tests and database integration verify latest-rate selection. |
+| Pricing rules resolve by precedence | Met | Pricing service unit coverage and calculation route tests cover global and fixed-price paths. |
+| Decimal arithmetic only | Met | Engine tests cover factors, markup, adjustment, quantity and currency rounding. |
+| Public products return live prices | Met | Route and database tests verify calculated amounts and no internal leakage. |
+| Public responses hide costs and margins | Met | Public DTO tests assert absent internal fields and breakdowns. |
+| Staff receive calculation detail | Met | Manager calculation test asserts breakdown, rate and rule metadata. |
+| Product deletion preserves history | Met | Archive tests verify public `404`, staff access and database state. |
+| Database constraints hold | Met | Integration tests exercise migrations, rate lookup, rule conflicts and category references. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:migrate:deploy` | 3 migrations applied to development database and `jew_test` |
+| `npm run typecheck` | Passed |
+| `npm test` | 24 files, 178 tests passed |
+| `npm run test:integration` | 1 file, 8 tests passed against PostgreSQL |
+| `npm run build` | Passed, emitted `dist/server.js` |
+| Live smoke: health, materials, categories, products | `200` responses; seeded materials `GOLD`, `SILVER` |
+
+### Current endpoints
+
+- `GET /api/v1/health`
+- Auth and employee endpoints from Phase 2
+- `GET /api/v1/materials`, `GET /api/v1/materials/:id`
+- `POST /api/v1/materials`, `PATCH /api/v1/materials/:id`
+- `POST /api/v1/materials/:id/purities`, `PATCH /api/v1/materials/:id/purities/:purityId`
+- `GET /api/v1/categories`, `GET /api/v1/categories/:id`
+- `POST /api/v1/categories`, `PATCH /api/v1/categories/:id`, `DELETE /api/v1/categories/:id`
+- `GET /api/v1/products`, `GET /api/v1/products/:id`
+- `POST /api/v1/products`, `PATCH /api/v1/products/:id`, `DELETE /api/v1/products/:id`
+- `GET /api/v1/pricing/rates`, `POST /api/v1/pricing/rates`
+- `GET /api/v1/pricing/rules`, `GET /api/v1/pricing/rules/:id`
+- `POST /api/v1/pricing/rules`, `PATCH /api/v1/pricing/rules/:id`
+- `POST /api/v1/pricing/calculate`
+
+### Known limitations
+
+- Public product lists resolve rates and rules per variant; no batched pricing or cache yet.
+- Metal rates are append-only. There is no correction, update or delete endpoint.
+- Product images are URL records; there is no upload or object-storage integration.
+- Product filters support category ID and product type, not category slug, price range, search or sorting.
+- Pricing is single-currency at the storefront level; `DEFAULT_CURRENCY` selects it.
+- No rate importer, scheduled rate feed or price-history report yet.
+- Integration tests require the Docker PostgreSQL instance and an initialized `jew_test` database.
+- No audit log for pricing changes or product edits.
+- `npm audit` still reports the Prisma CLI `effect` advisory described in ADR-011.
+
+### Commands
+
+```bash
+docker compose up -d db
+npm run prisma:migrate:deploy
+npm run test:integration
+npm run dev
+```
+
+### Next phase handoff
+
+- Implement customers, quotations and orders, snapshotting product and price details on quotation and order lines.
+- Batch public product pricing to avoid per-variant rate and rule queries.
+- Add product search, sorting and category-slug filters.
+- Add image upload and object-storage integration.
+- Add audit logging for catalog and pricing changes.
+- Keep Decimal-only arithmetic, live price calculation and server-side authorization rules.

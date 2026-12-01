@@ -1,0 +1,64 @@
+import 'dotenv/config'
+import { z } from 'zod'
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    DATABASE_URL: z
+      .string()
+      .min(1)
+      .refine(
+        (value) => /^postgres(ql)?:\/\//.test(value),
+        'DATABASE_URL must be a PostgreSQL connection string',
+      ),
+    FRONTEND_URL: z.url(),
+    DEFAULT_CURRENCY: z
+      .string()
+      .regex(/^[A-Z]{3}$/, 'DEFAULT_CURRENCY must be a three-letter ISO 4217 code')
+      .default('BRL'),
+    SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must contain at least 32 characters'),
+    SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(7),
+    SESSION_COOKIE_NAME: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]+$/, 'SESSION_COOKIE_NAME contains invalid characters')
+      .default('jew_session'),
+    SESSION_COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+    SESSION_COOKIE_SECURE: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
+    SESSION_COOKIE_DOMAIN: z.string().min(1).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.SESSION_COOKIE_SAME_SITE === 'none' && value.SESSION_COOKIE_SECURE !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_COOKIE_SECURE'],
+        message: 'SESSION_COOKIE_SECURE must be true when SESSION_COOKIE_SAME_SITE is "none"',
+      })
+    }
+  })
+
+export type Env = z.infer<typeof envSchema>
+
+export class EnvironmentValidationError extends Error {
+  constructor(issues: string[]) {
+    super(`Invalid environment configuration:\n${issues.map((issue) => `- ${issue}`).join('\n')}`)
+    this.name = 'EnvironmentValidationError'
+  }
+}
+
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  const result = envSchema.safeParse(source)
+
+  if (!result.success) {
+    throw new EnvironmentValidationError(
+      result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
+    )
+  }
+
+  return Object.freeze(result.data)
+}
+
+export const env = loadEnv()

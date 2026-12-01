@@ -1,0 +1,129 @@
+# Decisions
+
+## ADR-001: Modular monolith
+
+Status: accepted (Phase 1)
+
+Organize by business domain inside one deployable process. Single-shop scope means no tenant isolation and no microservices. Domain modules share infrastructure but keep business logic local.
+
+## ADR-002: npm as package manager
+
+Status: accepted (Phase 1)
+
+The repository already used `package-lock.json` and an npm-installed `node_modules`. Standardize on npm. The leftover `pnpm-workspace.yaml` is not used by the build.
+
+## ADR-003: Prisma 7.10.1 pinned
+
+Status: accepted (Phase 1)
+
+Prisma ORM 7 is stable and Rust-free. The npm `latest` tag currently points to `8.0.0-rc.35`, so `prisma`, `@prisma/client` and `@prisma/adapter-pg` are pinned to `7.10.1` until Prisma 8 is stable and reviewed.
+
+Consequences:
+
+- `prisma.config.ts` holds the datasource URL; the schema datasource block has no `url`.
+- The `prisma-client` generator outputs TypeScript to `src/generated/prisma` (gitignored).
+- `PrismaClient` requires the `@prisma/adapter-pg` driver adapter.
+- Prisma CLI does not load `.env`; `prisma.config.ts` imports `dotenv/config`.
+
+## ADR-004: ESM, NodeNext and TypeScript import extensions
+
+Status: accepted (Phase 1)
+
+The project is ESM (`"type": "module"`). Source imports use explicit `.ts` extensions and the Prisma generator emits `.ts` imports. `tsconfig.json` enables `allowImportingTsExtensions` and `rewriteRelativeImportExtensions`, so:
+
+- `tsx` runs source directly in development.
+- `tsc` emits `.js` files with rewritten `.js` import specifiers for `node dist/server.js`.
+
+Fallback if Prisma-generated code or TypeScript 7 becomes incompatible: pin TypeScript 5.9 and keep the same import strategy.
+
+## ADR-005: Empty baseline migration
+
+Status: accepted (Phase 1)
+
+Phase 1 defines no business models, but the migration pipeline must be proven. A baseline migration containing only a SQL comment is applied with `prisma migrate deploy`, creating `_prisma_migrations`. Phase 2 adds the first real schema migration.
+
+## ADR-006: PostgreSQL host port 5433
+
+Status: accepted (Phase 1)
+
+A local PostgreSQL instance already listens on `5432`. Docker Compose maps container port `5432` to host `5433`. `POSTGRES_PORT` and `DATABASE_URL` keep this configurable.
+
+## ADR-007: No Redis or BullMQ yet
+
+Status: accepted (Phase 1)
+
+Background jobs, caching and queues are not required for foundation work. Add Redis/BullMQ only when a phase introduces asynchronous work.
+
+## ADR-008: Centralized environment validation
+
+Status: accepted (Phase 1)
+
+`src/config/env.ts` validates all required variables with Zod and exports a frozen object. Business modules never read `process.env`. Startup fails fast with a readable list of invalid variables.
+
+## ADR-009: Decimal-only financial arithmetic
+
+Status: accepted (Phase 1, enforced in later phases)
+
+Never use JavaScript floating-point arithmetic for money, prices, weights or totals. Use Prisma `Decimal` and decimal arithmetic in services. API values are serialized as strings.
+
+## ADR-010: Database-only Docker Compose
+
+Status: accepted (Phase 1)
+
+`docker-compose.yml` starts PostgreSQL only. The backend Dockerfile builds a separate production image. Migrations run from the host or CI using `npm run prisma:migrate:deploy`; the runtime image does not include the Prisma CLI. A full compose stack can be added later if deployment requires it.
+
+## ADR-011: Known audit advisory in Prisma CLI dependency
+
+Status: observed (Phase 1)
+
+`npm audit` reports a high-severity ReDoS advisory in `effect`, pulled transitively by `@prisma/config` (Prisma CLI tooling, development dependency). No fixed Prisma 7 release exists; npm suggests downgrading to Prisma 6.12, which is rejected. The advisory does not affect the production runtime image, which installs with `--omit=dev`. Revisit on Prisma 8 stable.
+
+## ADR-012: Single storefront currency
+
+Status: accepted (Phase 3)
+
+The storefront prices in one currency controlled by `DEFAULT_CURRENCY`, defaulting to `BRL`. Metal rates store a currency per record, but public pricing resolves rates in the default currency only. Multi-currency display or exchange conversion is out of scope.
+
+## ADR-013: Append-only metal rate history
+
+Status: accepted (Phase 3)
+
+Record each metal reference price as a new `MetalRate` row instead of updating a current price. Pricing uses the latest row for the material and currency where `recordedAt <= now`. History supports audits, future quotations and scheduled rates. There is no update or delete endpoint.
+
+## ADR-014: Live pricing with internal admin detail
+
+Status: accepted (Phase 3)
+
+Public product endpoints calculate prices from the latest rate and active rule on every request. Prices are not cached in catalog rows, which avoids stale prices after a rate change. Public responses expose only currency, amount and price state. Staff calculation responses expose the full breakdown, rate metadata and rule metadata for diagnostics.
+
+Consequence: list requests can perform multiple rate and rule queries. Accept this until profiling justifies a batched or cached read layer.
+
+## ADR-015: Margin is markup
+
+Status: accepted (Phase 3)
+
+`marginPercentage` multiplies cost: `price = cost * (1 + margin)`. It is not a gross-margin divisor. Keeping markup avoids a divide-by-zero boundary and matches shop pricing practice.
+
+## ADR-016: Pricing rule precedence and scope uniqueness
+
+Status: accepted (Phase 3)
+
+Resolve rules in this order: variant rule, product rule, category rule, global rule. Partial unique indexes allow at most one active rule per global, product or category scope. Inactive rules remain for history and can be reactivated only when the scope is free.
+
+## ADR-017: Product deletion is soft archive
+
+Status: accepted (Phase 3)
+
+`DELETE /products/:id` sets `isArchived=true` and `isPublished=false`. Historical orders and quotations must retain product references. Archived products are hidden from public queries and remain available to staff with `includeArchived=true`.
+
+## ADR-018: Catalog writes replace images and variants
+
+Status: accepted (Phase 3)
+
+A product `PATCH` that includes `images` or `variants` replaces that entire collection in one transaction. This keeps the client contract simple and avoids per-child diff endpoints. Child identifiers change on replacement; orders must snapshot the details they need.
+
+## ADR-019: Dedicated PostgreSQL integration test database
+
+Status: accepted (Phase 3)
+
+Database integration tests run through `npm run test:integration` against a disposable `jew_test` database, configured by `TEST_DATABASE_URL`. Unit and route tests continue to use in-memory repositories and need no database. Separating the suites keeps `npm test` fast and prevents destructive test setup from touching development data.
