@@ -10,3 +10,5 @@ src/generated
 docs
 README.md
 *.log
+
+storage/

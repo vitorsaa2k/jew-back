@@ -263,3 +263,91 @@ npm run dev
 - Add image upload and object-storage integration.
 - Add audit logging for catalog and pricing changes.
 - Keep Decimal-only arithmetic, live price calculation and server-side authorization rules.
+
+## Phase 4 - Customers, quotations, custom requests and storefront
+
+Status: complete (2026-11-30)
+
+### Completed
+
+- Added `Customer`, `CustomOrderRequest`, `CustomRequestAttachment` and `Quotation` models with UUID identifiers, indexes, relations and status enums.
+- Added migration `20261201005929_phase4_customers_quotations_storefront` with lowercase-email, positive-weight, non-negative-cost, positive-final-price, attachment-MIME and currency checks.
+- Added automatic customer creation and linking on registration. Existing manager-created customers are linked by email.
+- Added `GET/PATCH /customers/me` for customer profiles and dashboard customer CRUD for managers.
+- Added public storefront routes for products and categories.
+- Added product search, category-slug, material and sort filters. Price sorting uses live prices with a 1000-product cap.
+- Added custom jewelry request submission, own-request listing and detail, manager review status changes, and protected reference-image upload/download.
+- Added a `StorageAdapter` and local filesystem implementation. Uploads are validated by type, magic bytes, size and count.
+- Added quotations with flat spec fields, server-computed final price, draft editing, send, customer accept/reject, manager-only creation, and lazy expiry.
+- Added custom-request and quotation permissions for customers and managers.
+- Added in-memory repositories for customers, requests, quotations and storage, plus route tests.
+- Added a PostgreSQL integration suite for phase 4 flows and database price constraints.
+- Updated API contract, architecture, decisions and environment example.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Registration creates a customer profile | Met | Route test asserts customer row with `userId`; integration test asserts linked database record. |
+| Customers manage only their own profile | Met | Role guard rejects staff; self update test covers phone and address. |
+| Storefront exposes only public records | Met | Store tests hide unpublished products and return safe category fields. |
+| Storefront supports search, filter and sort | Met | Store tests cover search, category slug, material and price sort. |
+| Custom requests are owned and reviewable | Met | Customer creation, cross-customer `404`, manager list and status tests. |
+| Attachments are protected images | Met | Upload, download, non-image rejection and closed-request conflict tests. |
+| Quotation totals are server-side | Met | Route test asserts `1110.0000`; integration test asserts persisted final price. |
+| Quotation lifecycle is enforced | Met | Send, accept, reject, manager-accept rejection, locked edits and lazy expiry tests. |
+| Database constraints hold | Met | Integration test rejects a zero final price in PostgreSQL. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:migrate:deploy` | 4 migrations applied to development and `jew_test` databases |
+| `npm run typecheck` | Passed |
+| `npm test` | 28 files, 203 tests passed |
+| `npm run test:integration` | 2 files, 10 tests passed against PostgreSQL |
+| `npm run build` | Passed |
+
+### Current endpoints
+
+- Phase 1-3 endpoints remain.
+- `GET/PATCH /api/v1/customers/me`
+- `GET/POST /api/v1/dashboard/customers`, `GET/PATCH /api/v1/dashboard/customers/:id`
+- `GET /api/v1/store/products`, `GET /api/v1/store/products/:id`, `GET /api/v1/store/categories`
+- `POST/GET /api/v1/custom-requests`, `GET /api/v1/custom-requests/:id`
+- `PATCH /api/v1/custom-requests/:id/status`
+- `POST /api/v1/custom-requests/:id/attachments`
+- `GET /api/v1/custom-requests/:id/attachments/:attachmentId`
+- `POST/GET /api/v1/quotations`, `GET/PATCH /api/v1/quotations/:id`
+- `POST /api/v1/quotations/:id/send`, `POST /api/v1/quotations/:id/accept`, `POST /api/v1/quotations/:id/reject`
+
+### Known limitations
+
+- Local filesystem storage only; no S3 adapter or image processing yet.
+- Attachment downloads use application streaming; no signed URLs or CDN.
+- Quotation status synchronization and request updates are separate writes, not one transaction.
+- Price sorting loads up to 1000 products and prices them per request. Add a batched pricing layer or cached price projection for larger catalogs.
+- Expiry is lazy; an unread expired quotation keeps its `SENT` status in the database.
+- No order creation from an accepted quotation yet.
+- No customer deletion endpoint; customer records are retained for history.
+- No email notification on quotation send, acceptance or expiry.
+
+### Commands
+
+```bash
+docker compose up -d db
+npm run prisma:migrate:deploy
+npm test
+npm run test:integration
+npm run dev
+```
+
+### Next phase handoff
+
+- Create orders from accepted quotations, snapshotting spec and price details.
+- Add order payments, fulfillment and production-task generation.
+- Add S3-compatible storage, signed download URLs and image variants.
+- Wrap quotation status and request status changes in a transaction.
+- Add notification events for quotation lifecycle and customer request review.
+- Add batched product pricing or a cached price projection for storefront lists.

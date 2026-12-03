@@ -12,6 +12,9 @@ import { createMetalRateService } from '../modules/pricing/rate.service.ts'
 import { createPricingRuleService } from '../modules/pricing/rule.service.ts'
 import { createPricingService } from '../modules/pricing/pricing.service.ts'
 import { createProductService } from '../modules/catalog/product.service.ts'
+import { createCustomerService } from '../modules/customers/customer.service.ts'
+import { createCustomRequestService } from '../modules/custom-requests/custom-request.service.ts'
+import { createQuotationService } from '../modules/quotations/quotation.service.ts'
 import {
   InMemoryCategoryRepository,
   InMemoryMaterialRepository,
@@ -20,6 +23,12 @@ import {
   InMemoryProductRepository,
 } from './catalog-fakes.ts'
 import { InMemorySessionRepository, InMemoryUserRepository } from './fake-repositories.ts'
+import {
+  InMemoryCustomerRepository,
+  InMemoryCustomRequestRepository,
+  InMemoryQuotationRepository,
+  InMemoryStorageAdapter,
+} from './phase4-fakes.ts'
 
 export const TEST_SESSION_SECRET = 'test-session-secret-with-at-least-32-characters'
 
@@ -31,13 +40,22 @@ export function createTestContext() {
   const rates = new InMemoryMetalRateRepository(materials)
   const rules = new InMemoryPricingRuleRepository()
   const products = new InMemoryProductRepository(materials, categories)
+  const customers = new InMemoryCustomerRepository()
+  const customRequests = new InMemoryCustomRequestRepository(customers, materials)
+  const quotations = new InMemoryQuotationRepository(customers, customRequests, materials)
+  const storage = new InMemoryStorageAdapter()
   const sessionService = createSessionService({
     sessions,
     users,
     ttlMs: 60_000,
     secret: TEST_SESSION_SECRET,
   })
-  const authService = createAuthService({ users, sessions: sessionService })
+  const customerService = createCustomerService({ customers, users })
+  const authService = createAuthService({
+    users,
+    sessions: sessionService,
+    customers: customerService,
+  })
   const usersService = createUsersService({ users, sessions: sessionService })
   const materialService = createMaterialService({ materials })
   const categoryService = createCategoryService({ categories })
@@ -51,6 +69,19 @@ export function createTestContext() {
     rules,
     pricing: pricingService,
   })
+  const customRequestService = createCustomRequestService({
+    customRequests,
+    customerService,
+    materials,
+    storage,
+  })
+  const quotationService = createQuotationService({
+    quotations,
+    customRequests,
+    customers,
+    customerService,
+    materials,
+  })
   const app = createApp({
     authService,
     usersService,
@@ -62,6 +93,9 @@ export function createTestContext() {
     pricingService,
     productService,
     productRepository: products,
+    customerService,
+    customRequestService,
+    quotationService,
   })
 
   return {
@@ -73,6 +107,10 @@ export function createTestContext() {
     rates,
     rules,
     products,
+    customers,
+    customRequests,
+    quotations,
+    storage,
     sessionService,
     authService,
     usersService,
@@ -82,6 +120,9 @@ export function createTestContext() {
     ruleService,
     pricingService,
     productService,
+    customerService,
+    customRequestService,
+    quotationService,
   }
 }
 

@@ -127,3 +127,39 @@ A product `PATCH` that includes `images` or `variants` replaces that entire coll
 Status: accepted (Phase 3)
 
 Database integration tests run through `npm run test:integration` against a disposable `jew_test` database, configured by `TEST_DATABASE_URL`. Unit and route tests continue to use in-memory repositories and need no database. Separating the suites keeps `npm test` fast and prevents destructive test setup from touching development data.
+
+## ADR-020: Customer profile auto-provisioning
+
+Status: accepted (Phase 4)
+
+Registration creates a `Customer` linked to the new user. If a manager previously created a customer with the same email, registration links that existing profile instead of creating a duplicate. This keeps one customer identity across walk-in and online channels. A linked customer email cannot be changed through the self endpoint.
+
+## ADR-021: Storage adapter with local development backend
+
+Status: accepted (Phase 4)
+
+Reference images are stored through a small `StorageAdapter` (`put`, `get`, `delete`). The only implementation is local filesystem storage for development. The service layer never touches paths directly, so an S3-compatible adapter can be added without changing domain code. Binaries are excluded from PostgreSQL and from public static serving. Downloads stream through an authenticated route.
+
+## ADR-022: Quotation spec is flat, not item-based
+
+Status: accepted (Phase 4)
+
+A quotation stores jewelry type, description, customization requirements, material, purity, weight and cost inputs directly on the quotation row. This phase quotes custom commissions, not multi-line carts. A future order or multi-item quotation can introduce line tables without migrating a premature abstraction.
+
+## ADR-023: Quotation final price is server-computed
+
+Status: accepted (Phase 4)
+
+Clients submit cost inputs only. The server computes `subtotal - discount + manualAdjustment`, rounds by currency, and rejects non-positive final prices. Request bodies can never set authoritative prices, mirroring the product pricing rule.
+
+## ADR-024: Lazy quotation expiry
+
+Status: accepted (Phase 4)
+
+No scheduler is required. List, detail, accept and reject operations mark overdue `SENT` quotations as `EXPIRED` before reading or changing them. The linked custom request becomes `EXPIRED` only when no other `DRAFT` or `SENT` quotation remains. This accepts a stale status in the database until the next quotation read.
+
+## ADR-025: Price sorting computed in the service with a cap
+
+Status: accepted (Phase 4)
+
+Storefront prices come from live rate and rule calculation, not a stored column, so `price_asc` and `price_desc` cannot use a plain SQL order. The service loads up to 1000 matching products, prices them, sorts by the lowest active variant price and paginates. More than 1000 matches returns a validation error. The cap bounds memory and query work; clients must narrow filters instead of requesting an unbounded catalog sort.

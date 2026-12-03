@@ -6,6 +6,8 @@ export const PERMISSIONS = {
   ORDERS_READ_OWN: 'orders:read-own',
   QUOTATIONS_READ_OWN: 'quotations:read-own',
   CUSTOM_REQUESTS_CREATE_OWN: 'custom-requests:create-own',
+  CUSTOM_REQUESTS_READ_OWN: 'custom-requests:read-own',
+  CUSTOM_REQUESTS_MANAGE: 'custom-requests:manage',
   PRODUCTION_TASKS_READ_ASSIGNED: 'production-tasks:read-assigned',
   PRODUCTION_TASKS_UPDATE_ASSIGNED: 'production-tasks:update-assigned',
   PRODUCTION_NOTES_CREATE_ASSIGNED: 'production-notes:create-assigned',
@@ -31,6 +33,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     PERMISSIONS.MATERIALS_MANAGE,
     PERMISSIONS.PRICING_MANAGE,
     PERMISSIONS.CUSTOMERS_MANAGE,
+    PERMISSIONS.CUSTOM_REQUESTS_MANAGE,
     PERMISSIONS.ORDERS_MANAGE,
     PERMISSIONS.QUOTATIONS_MANAGE,
     PERMISSIONS.PRODUCTION_MANAGE,
@@ -48,6 +51,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     PERMISSIONS.ORDERS_READ_OWN,
     PERMISSIONS.QUOTATIONS_READ_OWN,
     PERMISSIONS.CUSTOM_REQUESTS_CREATE_OWN,
+    PERMISSIONS.CUSTOM_REQUESTS_READ_OWN,
   ],
 }
 

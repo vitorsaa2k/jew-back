@@ -29,6 +29,14 @@ const envSchema = z
       .transform((value) => value === 'true')
       .optional(),
     SESSION_COOKIE_DOMAIN: z.string().min(1).optional(),
+    STORAGE_DRIVER: z.enum(['local']).default('local'),
+    STORAGE_LOCAL_DIR: z.string().trim().min(1).default('storage/uploads'),
+    STORAGE_MAX_FILE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(50_000_000)
+      .default(5_242_880),
   })
   .superRefine((value, ctx) => {
     if (value.SESSION_COOKIE_SAME_SITE === 'none' && value.SESSION_COOKIE_SECURE !== true) {

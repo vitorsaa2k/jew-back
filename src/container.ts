@@ -1,4 +1,6 @@
+import { env } from './config/env.ts'
 import { prisma } from './shared/database/prisma.ts'
+import { createLocalStorageAdapter } from './shared/storage/local-storage.ts'
 import { createUserRepository } from './modules/users/user.repository.prisma.ts'
 import { createSessionRepository } from './modules/auth/session.repository.ts'
 import { createSessionService } from './modules/auth/session.service.ts'
@@ -25,6 +27,15 @@ import { createProductRepository } from './modules/catalog/product.repository.pr
 import type { ProductRepository } from './modules/catalog/product.repository.ts'
 import { createProductService } from './modules/catalog/product.service.ts'
 import type { ProductService } from './modules/catalog/product.service.ts'
+import { createCustomerRepository } from './modules/customers/customer.repository.prisma.ts'
+import { createCustomerService } from './modules/customers/customer.service.ts'
+import type { CustomerService } from './modules/customers/customer.service.ts'
+import { createCustomRequestRepository } from './modules/custom-requests/custom-request.repository.prisma.ts'
+import { createCustomRequestService } from './modules/custom-requests/custom-request.service.ts'
+import type { CustomRequestService } from './modules/custom-requests/custom-request.service.ts'
+import { createQuotationRepository } from './modules/quotations/quotation.repository.prisma.ts'
+import { createQuotationService } from './modules/quotations/quotation.service.ts'
+import type { QuotationService } from './modules/quotations/quotation.service.ts'
 
 export interface AppDependencies {
   authService: AuthService
@@ -37,6 +48,9 @@ export interface AppDependencies {
   pricingService: PricingService
   productService: ProductService
   productRepository: ProductRepository
+  customerService: CustomerService
+  customRequestService: CustomRequestService
+  quotationService: QuotationService
 }
 
 export function createAppDependencies(): AppDependencies {
@@ -48,11 +62,20 @@ export function createAppDependencies(): AppDependencies {
   const rates = createMetalRateRepository(prisma)
   const rules = createPricingRuleRepository(prisma)
   const products = createProductRepository(prisma)
+  const customerRepository = createCustomerRepository(prisma)
+  const customRequests = createCustomRequestRepository(prisma)
+  const quotations = createQuotationRepository(prisma)
+  const storage = createLocalStorageAdapter({ directory: env.STORAGE_LOCAL_DIR })
   const pricingService = createPricingService({ rates, rules })
+  const customerService = createCustomerService({ customers: customerRepository, users })
 
   return {
     sessionService,
-    authService: createAuthService({ users, sessions: sessionService }),
+    authService: createAuthService({
+      users,
+      sessions: sessionService,
+      customers: customerService,
+    }),
     usersService: createUsersService({ users, sessions: sessionService }),
     materialService: createMaterialService({ materials }),
     categoryService: createCategoryService({ categories }),
@@ -67,5 +90,19 @@ export function createAppDependencies(): AppDependencies {
       pricing: pricingService,
     }),
     productRepository: products,
+    customerService,
+    customRequestService: createCustomRequestService({
+      customRequests,
+      customerService,
+      materials,
+      storage,
+    }),
+    quotationService: createQuotationService({
+      quotations,
+      customRequests,
+      customers: customerRepository,
+      customerService,
+      materials,
+    }),
   }
 }

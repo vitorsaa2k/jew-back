@@ -53,7 +53,7 @@ docker compose up -d db
 npm run prisma:migrate:deploy
 ```
 
-Environment variables live in `.env`; see `.env.example`. The database URL must be a PostgreSQL connection string. `DEFAULT_CURRENCY` controls storefront pricing and defaults to `BRL`.
+Environment variables live in `.env`; see `.env.example`. The database URL must be a PostgreSQL connection string. `DEFAULT_CURRENCY` controls storefront pricing and defaults to `BRL`. Reference images use `STORAGE_LOCAL_DIR` (`storage/uploads` by default), and `STORAGE_MAX_FILE_BYTES` limits each upload.
 
 Integration tests use a separate database. Create `jew_test`, apply migrations, then run the suite:
 
@@ -75,6 +75,10 @@ Override the default test database with `TEST_DATABASE_URL`.
 - Categories: public read, manager writes
 - Products: public read with live prices, manager writes and soft archive
 - Pricing: manager metal rates and rules, public and staff price calculation
+- Customers: `GET/PATCH /api/v1/customers/me`, dashboard CRUD under `/api/v1/dashboard/customers`
+- Storefront: `GET /api/v1/store/products`, `/store/products/:id`, `/store/categories`
+- Custom requests: customer submission, manager review, protected image attachments
+- Quotations: manager create/edit/send, customer accept/reject, lazy expiry
 
 See [API contract](docs/api-contract.md) for request and response details.
 

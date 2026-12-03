@@ -10,6 +10,13 @@ import { createMaterialRoutes } from './modules/materials/material.routes.ts'
 import { createCategoryRoutes } from './modules/categories/category.routes.ts'
 import { createProductRoutes } from './modules/catalog/product.routes.ts'
 import { createPricingRoutes } from './modules/pricing/pricing.routes.ts'
+import { createStoreRoutes } from './modules/store/store.routes.ts'
+import {
+  createCustomerDashboardRoutes,
+  createCustomerRoutes,
+} from './modules/customers/customer.routes.ts'
+import { createCustomRequestRoutes } from './modules/custom-requests/custom-request.routes.ts'
+import { createQuotationRoutes } from './modules/quotations/quotation.routes.ts'
 import { createAppDependencies } from './container.ts'
 import type { AppDependencies } from './container.ts'
 import { errorHandler } from './shared/errors/error-handler.ts'
@@ -79,6 +86,41 @@ export function createApp(dependencies: AppDependencies = createAppDependencies(
       ruleService: dependencies.ruleService,
       pricingService: dependencies.pricingService,
       productRepository: dependencies.productRepository,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/store',
+    createStoreRoutes({
+      productService: dependencies.productService,
+      categoryService: dependencies.categoryService,
+    }),
+  )
+  api.route(
+    '/customers',
+    createCustomerRoutes({
+      customerService: dependencies.customerService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/dashboard/customers',
+    createCustomerDashboardRoutes({
+      customerService: dependencies.customerService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/custom-requests',
+    createCustomRequestRoutes({
+      customRequestService: dependencies.customRequestService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/quotations',
+    createQuotationRoutes({
+      quotationService: dependencies.quotationService,
       sessionService: dependencies.sessionService,
     }),
   )

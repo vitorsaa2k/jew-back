@@ -102,11 +102,25 @@ export interface UpdateProductData {
   variants?: CreateProductVariantData[]
 }
 
+export type ProductSort =
+  | 'newest'
+  | 'oldest'
+  | 'name_asc'
+  | 'name_desc'
+  | 'price_asc'
+  | 'price_desc'
+
 export interface ProductListParams {
   skip: number
   take: number
   categoryId?: string
+  categorySlug?: string
   productType?: ProductType
+  search?: string
+  materialId?: string
+  materialCode?: string
+  activeVariantsOnly?: boolean
+  sort?: ProductSort
   includeUnpublished: boolean
   includeArchived: boolean
 }

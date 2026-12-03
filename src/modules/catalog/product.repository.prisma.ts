@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.ts'
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts'
 import type { ProductRepository } from './product.repository.ts'
 import type {
   CreateProductData,
@@ -53,22 +53,58 @@ export function createProductRepository(db: PrismaClient): ProductRepository {
       skip,
       take,
       categoryId,
+      categorySlug,
       productType,
+      search,
+      materialId,
+      materialCode,
+      activeVariantsOnly,
+      sort,
       includeUnpublished,
       includeArchived,
     }: ProductListParams): Promise<ProductListResult> {
-      const where = {
+      const hasVariantFilter = Boolean(activeVariantsOnly || materialId || materialCode)
+      const where: Prisma.ProductWhereInput = {
         ...(includeUnpublished ? {} : { isPublished: true }),
         ...(includeArchived ? {} : { isArchived: false }),
         ...(categoryId ? { categoryId } : {}),
+        ...(categorySlug ? { category: { slug: categorySlug } } : {}),
         ...(productType ? { productType } : {}),
+        ...(search
+          ? {
+              OR: [
+                { name: { contains: search, mode: 'insensitive' } },
+                { description: { contains: search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+        ...(hasVariantFilter
+          ? {
+              variants: {
+                some: {
+                  ...(activeVariantsOnly ? { isActive: true } : {}),
+                  ...(materialId ? { materialId } : {}),
+                  ...(materialCode ? { material: { code: materialCode } } : {}),
+                },
+              },
+            }
+          : {}),
       }
+
+      const orderBy: Prisma.ProductOrderByWithRelationInput =
+        sort === 'oldest'
+          ? { createdAt: 'asc' }
+          : sort === 'name_asc'
+            ? { name: 'asc' }
+            : sort === 'name_desc'
+              ? { name: 'desc' }
+              : { createdAt: 'desc' }
 
       const [items, total] = await db.$transaction([
         db.product.findMany({
           where,
           include: productInclude,
-          orderBy: { createdAt: 'desc' },
+          orderBy,
           skip,
           take,
         }),

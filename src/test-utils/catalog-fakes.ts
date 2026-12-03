@@ -658,11 +658,49 @@ export class InMemoryProductRepository implements ProductRepository {
       items = items.filter((product) => product.categoryId === params.categoryId)
     }
 
+    if (params.categorySlug) {
+      items = items.filter((product) => product.category?.slug === params.categorySlug)
+    }
+
     if (params.productType) {
       items = items.filter((product) => product.productType === params.productType)
     }
 
-    items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    if (params.search) {
+      const needle = params.search.toLowerCase()
+      items = items.filter(
+        (product) =>
+          product.name.toLowerCase().includes(needle) ||
+          (product.description?.toLowerCase().includes(needle) ?? false),
+      )
+    }
+
+    if (params.materialId || params.materialCode) {
+      items = items.filter((product) =>
+        product.variants.some(
+          (variant) =>
+            (!params.activeVariantsOnly || variant.isActive) &&
+            (!params.materialId || variant.materialId === params.materialId) &&
+            (!params.materialCode || variant.material?.code === params.materialCode),
+        ),
+      )
+    }
+
+    items.sort((a, b) => {
+      if (params.sort === 'oldest') {
+        return a.createdAt.getTime() - b.createdAt.getTime()
+      }
+
+      if (params.sort === 'name_asc') {
+        return a.name.localeCompare(b.name)
+      }
+
+      if (params.sort === 'name_desc') {
+        return b.name.localeCompare(a.name)
+      }
+
+      return b.createdAt.getTime() - a.createdAt.getTime()
+    })
 
     return {
       items: items.slice(params.skip, params.skip + params.take),

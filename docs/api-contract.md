@@ -57,6 +57,12 @@ Internal error messages are replaced with `Internal server error` when `NODE_ENV
 | `materials:manage` | OWNER, MANAGER | Material and purity writes; inactive material reads |
 | `products:manage` | OWNER, MANAGER | Category and product writes; unpublished/archived reads |
 | `pricing:manage` | OWNER, MANAGER | Metal-rate and pricing-rule endpoints; staff calculation breakdown |
+| `customers:manage` | OWNER, MANAGER | Dashboard customer list, create and update |
+| `custom-requests:create-own` | CUSTOMER | Submit custom requests and upload reference images |
+| `custom-requests:read-own` | CUSTOMER | Read own custom requests and attachments |
+| `custom-requests:manage` | OWNER, MANAGER | List all custom requests and change review status |
+| `quotations:read-own` | CUSTOMER | Read own quotations |
+| `quotations:manage` | OWNER, MANAGER | Create, update and send quotations |
 
 Public reads require no authentication. Optional authentication grants staff-only read options when the session is valid.
 
@@ -455,6 +461,153 @@ totalPrice = unitPrice * quantity
 The margin is a markup on cost, not a gross-margin percentage. Fixed-price variants bypass the formula.
 
 Rule resolution order: variant rule, product rule, category rule, global rule. The latest rate uses `recordedAt <= now` for the variant material and default currency.
+
+## Customers
+
+A customer profile is created automatically when a user registers. The profile links to the user account by `userId`; if a manager previously created a customer with the same email, registration links that existing profile instead.
+
+### `GET /customers/me`
+
+Requires an authenticated `CUSTOMER` account. Returns the linked profile.
+
+### `PATCH /customers/me`
+
+Requires an authenticated `CUSTOMER` account. Accepts `phone` and flat address fields: `street`, `number`, `complement`, `neighborhood`, `city`, `state`, `postalCode`, `country`. Name and email are immutable here.
+
+### Dashboard customer management
+
+Requires `customers:manage`.
+
+- `GET /dashboard/customers?page=&pageSize=&search=`
+- `GET /dashboard/customers/:id`
+- `POST /dashboard/customers` with `name`, `email`, optional `phone` and address fields
+- `PATCH /dashboard/customers/:id`
+
+## Storefront
+
+Public read-only endpoints. They never expose unpublished, archived or inactive records.
+
+### `GET /store/products`
+
+Query parameters:
+
+| Parameter | Values |
+| --- | --- |
+| `page`, `pageSize` | Pagination; `pageSize` maximum `100` |
+| `search` | Case-insensitive match on product name and description |
+| `categoryId`, `categorySlug` | Category filter |
+| `productType` | `FIXED_PRICE`, `MATERIAL_BASED`, `CUSTOM_ORDER` |
+| `materialId`, `materialCode` | Products with an active variant in the material |
+| `sort` | `newest`, `oldest`, `name_asc`, `name_desc`, `price_asc`, `price_desc` |
+
+Price sorting loads at most 1000 matching products and sorts by the lowest active variant price. Larger result sets return `400 VALIDATION_ERROR`; narrow the filters.
+
+### `GET /store/products/:id`
+
+Returns a published, non-archived product with live prices. Hidden products return `404`.
+
+### `GET /store/categories`
+
+Returns active categories as `{ id, name, slug, description }` only.
+
+## Custom requests
+
+Requires `CUSTOMER` for creation and own-request access. Managers use `custom-requests:manage`.
+
+### `POST /custom-requests`
+
+```json
+{
+  "jewelryType": "Engagement ring",
+  "materialId": "uuid",
+  "purityId": "uuid",
+  "approximateWeightGrams": "8.5000",
+  "size": "16",
+  "description": "Custom gold ring with an oval sapphire.",
+  "customizationRequirements": "Matte finish"
+}
+```
+
+`materialId`, `purityId`, `approximateWeightGrams`, `size` and `customizationRequirements` are optional. `description` requires at least 10 characters. A purity requires its material. New requests start as `PENDING`.
+
+### `GET /custom-requests`
+
+Query: `page`, `pageSize`, `status`, `customerId` (manager only). Customers always receive only their own requests.
+
+### `GET /custom-requests/:id`
+
+Customers receive `404` for another customer's request.
+
+### `PATCH /custom-requests/:id/status`
+
+Manager only. Body `{ "status": "UNDER_REVIEW" }` or `{ "status": "REJECTED" }`. Allowed from `PENDING` and `UNDER_REVIEW` only.
+
+### `POST /custom-requests/:id/attachments`
+
+Multipart form field `file`. JPEG, PNG and WebP only, checked by magic bytes, maximum 5 MiB and 10 attachments per request. Allowed while the request is `PENDING` or `UNDER_REVIEW`. Returns an attachment record with `downloadUrl`.
+
+### `GET /custom-requests/:id/attachments/:attachmentId`
+
+Streams the image with `Content-Type`, `Content-Length` and `Content-Disposition: inline`. Requires the owner customer or a manager. Files are never public static assets.
+
+### Request statuses
+
+`PENDING` -> `UNDER_REVIEW` or `REJECTED` (manager). Creating a quotation moves `PENDING` to `UNDER_REVIEW`. Sending a quotation moves the request to `QUOTED`. Acceptance, rejection and lazy expiry move it to `ACCEPTED`, `REJECTED` or `EXPIRED`.
+
+## Quotations
+
+Managers create and send. Customers accept or reject their own sent quotations. All amounts are decimal strings.
+
+### `POST /quotations`
+
+```json
+{
+  "customRequestId": "uuid",
+  "materialCost": "1000",
+  "laborCost": "100",
+  "additionalCosts": "50",
+  "discount": "50",
+  "manualAdjustment": "10",
+  "estimatedDeliveryDays": 15,
+  "expiresAt": "2026-12-31T23:59:59.000Z",
+  "notes": "Includes engraving"
+}
+```
+
+Provide `customRequestId` or `customerId`. When linked to a custom request, jewelry type, description, customization and material defaults come from the request unless overridden. `customerId` must match the request customer. `expiresAt` must be in the future. Optional `currency` defaults to `DEFAULT_CURRENCY`.
+
+Server-computed price:
+
+```text
+subtotal = materialCost + laborCost + additionalCosts
+finalPrice = round(subtotal - discount + manualAdjustment, currencyFractionDigits, HALF_UP)
+```
+
+`finalPrice` must be greater than zero. Clients cannot submit a final price. New quotations start as `DRAFT`.
+
+### `PATCH /quotations/:id`
+
+Manager only, `DRAFT` only. Accepts any spec or cost field plus `expiresAt`. The server recomputes `finalPrice`.
+
+### `POST /quotations/:id/send`
+
+Manager only, `DRAFT` only. Sets status `SENT`, `sentAt`, and the linked request to `QUOTED`.
+
+### `POST /quotations/:id/accept`
+
+Customer only, own `SENT` quotation. Sets `ACCEPTED`, `acceptedAt`, and the linked request to `ACCEPTED`.
+
+### `POST /quotations/:id/reject`
+
+Customer only, own `SENT` quotation. Sets `REJECTED`, `rejectedAt`, and the linked request to `REJECTED`.
+
+### `GET /quotations`, `GET /quotations/:id`
+
+Customers receive only their own quotations. Managers can filter by `status`, `customerId` and `customRequestId`.
+
+Expiry is lazy: list, detail, accept and reject mark overdue `SENT` quotations as `EXPIRED`. If no other draft or sent quotation remains for the linked request, the request also becomes `EXPIRED`. Expired quotations cannot be accepted.
+
+Statuses: `DRAFT`, `SENT`, `ACCEPTED`, `REJECTED`, `EXPIRED`.
 
 ## Conventions
 

@@ -89,6 +89,9 @@ Planned domains: `customers`, `quotations`, `orders`, `payments`, `production`, 
 | `SESSION_COOKIE_SAME_SITE` | `lax`, `strict` or `none`; defaults to `lax` |
 | `SESSION_COOKIE_SECURE` | Boolean; required `true` when SameSite is `none` |
 | `SESSION_COOKIE_DOMAIN` | Optional cookie domain |
+| `STORAGE_DRIVER` | `local`; defaults to `local` |
+| `STORAGE_LOCAL_DIR` | Local upload directory; defaults to `storage/uploads` |
+| `STORAGE_MAX_FILE_BYTES` | Upload size limit; defaults to `5242880`, maximum `52428800` |
 
 Invalid configuration aborts startup with a readable issue list. `prisma.config.ts` also loads `.env` because Prisma CLI does not load it automatically in v7.
 
@@ -110,6 +113,10 @@ Catalog tables:
 | `product_categories` | Catalog categories |
 | `products`, `product_images`, `product_variants` | Catalog records and sellable variants |
 | `pricing_rules` | Global, category or product cost and margin rules |
+| `customers` | Customer profiles, optional link to a user account, contact and address |
+| `custom_order_requests` | Customer commission requests with optional material and purity |
+| `custom_request_attachments` | Protected reference-image metadata and storage keys |
+| `quotations` | Direct jewelry spec, cost breakdown, final price and lifecycle |
 
 Database-level invariants:
 
@@ -132,6 +139,35 @@ Database-level invariants:
 - `unitPrice = round(baseCost * (1 + margin) + adjustment)`; margins are markup, not gross margin. `totalPrice = unitPrice * quantity`.
 - Currency rounding uses `ROUND_HALF_UP` with the currency's ISO minor-unit count.
 - Public product responses never expose costs, margins, rule IDs, rate IDs or breakdowns. Staff calculation responses include the breakdown.
+
+## Customers and custom requests
+
+- Registration creates a `Customer` linked to the user. If a manager already created a customer with the same email, registration links that record instead of creating a duplicate.
+- Customer email is unique and lowercase. Linked profile email is immutable through the customer self endpoint.
+- Custom requests store jewelry type, optional material, purity and approximate weight, size, description and customization notes.
+- Attachments are image metadata plus a storage key. Binary data never enters PostgreSQL.
+- `StorageAdapter` has `put`, `get` and `delete`. The local filesystem adapter is for development; an S3-compatible adapter can replace it without changing services.
+- Upload validation checks declared type, magic bytes, byte size and attachment count before storage.
+- Attachment downloads require the owning customer or a manager and stream through the API. No public static directory is served.
+
+## Quotations
+
+- A quotation stores its own jewelry spec plus cost inputs; it does not depend on a quotation-item table.
+- Cost fields are decimal strings: material, labor, additional, discount and manual adjustment. `subtotal = material + labor + additional`.
+- The server computes `finalPrice = round(subtotal - discount + manualAdjustment)` with currency rules. It rejects non-positive final prices and ignores any client final price.
+- `DRAFT` quotes can be edited and sent. `SENT` quotes can be accepted or rejected by the owning customer. Managers cannot accept or reject.
+- Creating a quote from a `PENDING` request moves the request to `UNDER_REVIEW`. Sending sets it to `QUOTED`. Acceptance and rejection set terminal request states.
+- Expiry is lazy on list, detail, accept and reject. A `SENT` quote past `expiresAt` becomes `EXPIRED`; the linked request becomes `EXPIRED` only when no other `DRAFT` or `SENT` quote remains.
+- Status synchronization is done in the service after the quote write. A database transaction would tighten the multi-row update; current sequences are ordered so failures leave a recoverable draft/sent state.
+
+## Storefront
+
+- Public storefront routes are read-only and unauthenticated.
+- Product search matches name and description case-insensitively.
+- Filters support category ID or slug, product type, material ID or code. Material filters match active variants only.
+- Sorts: newest, oldest, name ascending/descending and lowest active variant price ascending/descending.
+- Price sorting is computed in the service because price comes from live pricing. It loads at most 1000 matching products; larger sets return a validation error instead of unbounded memory use.
+- Category responses expose only ID, name, slug and description.
 
 ## Testing
 

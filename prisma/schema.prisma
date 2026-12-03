@@ -22,6 +22,23 @@ enum ProductType {
   CUSTOM_ORDER
 }
 
+enum CustomRequestStatus {
+  PENDING
+  UNDER_REVIEW
+  QUOTED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
 model User {
   id           String    @id @default(uuid()) @db.Uuid
   name         String
@@ -32,6 +49,7 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
   sessions     Session[]
+  customer     Customer?
 
   @@index([role])
   @@index([isActive])
@@ -59,9 +77,11 @@ model Material {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  purities MaterialPurity[]
-  rates    MetalRate[]
-  variants ProductVariant[]
+  purities            MaterialPurity[]
+  rates               MetalRate[]
+  variants            ProductVariant[]
+  customOrderRequests CustomOrderRequest[]
+  quotations          Quotation[]
 
   @@index([isActive])
   @@map("materials")
@@ -78,7 +98,9 @@ model MaterialPurity {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  variants ProductVariant[]
+  variants            ProductVariant[]
+  customOrderRequests CustomOrderRequest[]
+  quotations          Quotation[]
 
   @@unique([materialId, code])
   @@index([materialId])
@@ -202,4 +224,110 @@ model PricingRule {
   @@index([productId])
   @@index([categoryId])
   @@map("pricing_rules")
+}
+
+model Customer {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String?  @unique @map("user_id") @db.Uuid
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name         String
+  email        String   @unique
+  phone        String?
+  street       String?
+  number       String?
+  complement   String?
+  neighborhood String?
+  city         String?
+  state        String?
+  postalCode   String?  @map("postal_code")
+  country      String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  customRequests CustomOrderRequest[]
+  quotations     Quotation[]
+
+  @@index([name])
+  @@index([phone])
+  @@map("customers")
+}
+
+model CustomOrderRequest {
+  id                        String              @id @default(uuid()) @db.Uuid
+  customerId                String              @map("customer_id") @db.Uuid
+  customer                  Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  jewelryType               String              @map("jewelry_type")
+  materialId                String?             @map("material_id") @db.Uuid
+  material                  Material?           @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  purityId                  String?             @map("purity_id") @db.Uuid
+  purity                    MaterialPurity?     @relation(fields: [purityId], references: [id], onDelete: SetNull)
+  approximateWeightGrams    Decimal?            @map("approximate_weight_grams") @db.Decimal(10, 4)
+  size                      String?
+  description               String
+  customizationRequirements String?             @map("customization_requirements")
+  status                    CustomRequestStatus @default(PENDING)
+  createdAt                 DateTime            @default(now()) @map("created_at")
+  updatedAt                 DateTime            @updatedAt @map("updated_at")
+
+  attachments CustomRequestAttachment[]
+  quotations  Quotation[]
+
+  @@index([customerId, status])
+  @@index([status])
+  @@index([materialId])
+  @@index([purityId])
+  @@index([createdAt])
+  @@map("custom_order_requests")
+}
+
+model CustomRequestAttachment {
+  id              String             @id @default(uuid()) @db.Uuid
+  customRequestId String             @map("custom_request_id") @db.Uuid
+  customRequest   CustomOrderRequest @relation(fields: [customRequestId], references: [id], onDelete: Cascade)
+  storageKey      String             @unique @map("storage_key")
+  originalName    String             @map("original_name")
+  mimeType        String             @map("mime_type")
+  sizeBytes       Int                @map("size_bytes")
+  createdAt       DateTime           @default(now()) @map("created_at")
+
+  @@index([customRequestId])
+  @@map("custom_request_attachments")
+}
+
+model Quotation {
+  id                        String              @id @default(uuid()) @db.Uuid
+  customerId                String              @map("customer_id") @db.Uuid
+  customer                  Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customRequestId           String?             @map("custom_request_id") @db.Uuid
+  customRequest             CustomOrderRequest? @relation(fields: [customRequestId], references: [id], onDelete: SetNull)
+  status                    QuotationStatus     @default(DRAFT)
+  jewelryType               String?             @map("jewelry_type")
+  description               String?
+  customizationRequirements String?             @map("customization_requirements")
+  materialId                String?             @map("material_id") @db.Uuid
+  material                  Material?           @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  purityId                  String?             @map("purity_id") @db.Uuid
+  purity                    MaterialPurity?     @relation(fields: [purityId], references: [id], onDelete: SetNull)
+  weightGrams               Decimal?            @map("weight_grams") @db.Decimal(10, 4)
+  currency                  String              @db.VarChar(3)
+  materialCost              Decimal             @default(0) @map("material_cost") @db.Decimal(18, 4)
+  laborCost                 Decimal             @default(0) @map("labor_cost") @db.Decimal(18, 4)
+  additionalCosts           Decimal             @default(0) @map("additional_costs") @db.Decimal(18, 4)
+  discount                  Decimal             @default(0) @db.Decimal(18, 4)
+  manualAdjustment          Decimal             @default(0) @map("manual_adjustment") @db.Decimal(18, 4)
+  finalPrice                Decimal             @map("final_price") @db.Decimal(18, 4)
+  estimatedDeliveryDays     Int?                @map("estimated_delivery_days")
+  expiresAt                 DateTime            @map("expires_at")
+  notes                     String?
+  sentAt                    DateTime?           @map("sent_at")
+  acceptedAt                DateTime?           @map("accepted_at")
+  rejectedAt                DateTime?           @map("rejected_at")
+  createdAt                 DateTime            @default(now()) @map("created_at")
+  updatedAt                 DateTime            @updatedAt @map("updated_at")
+
+  @@index([customerId, status])
+  @@index([status, expiresAt])
+  @@index([customRequestId])
+  @@index([createdAt])
+  @@map("quotations")
 }

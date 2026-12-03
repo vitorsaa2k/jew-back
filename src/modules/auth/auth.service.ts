@@ -6,6 +6,7 @@ import { getDummyPasswordHash, hashPassword, verifyPassword } from './password.t
 import type { UserRepository } from '../users/user.repository.ts'
 import { toPublicUser } from '../users/user.mapper.ts'
 import type { PublicUser } from '../users/user.types.ts'
+import type { CustomerService } from '../customers/customer.service.ts'
 import type { LoginInput, RegisterInput } from './auth.schemas.ts'
 
 export interface AuthResult {
@@ -22,9 +23,10 @@ export interface AuthService {
 export interface AuthServiceDeps {
   users: UserRepository
   sessions: SessionService
+  customers: CustomerService
 }
 
-export function createAuthService({ users, sessions }: AuthServiceDeps): AuthService {
+export function createAuthService({ users, sessions, customers }: AuthServiceDeps): AuthService {
   return {
     async register(input) {
       const email = normalizeEmail(input.email)
@@ -51,9 +53,11 @@ export function createAuthService({ users, sessions }: AuthServiceDeps): AuthSer
         throw error
       }
 
+      const publicUser = toPublicUser(user)
+      await customers.ensureForUser(publicUser)
       const session = await sessions.create(user.id)
 
-      return { user: toPublicUser(user), token: session.token }
+      return { user: publicUser, token: session.token }
     },
 
     async login(input) {

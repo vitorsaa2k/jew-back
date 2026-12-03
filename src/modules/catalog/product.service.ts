@@ -37,6 +37,8 @@ import type {
   UpdateProductData,
 } from './product.types.ts'
 
+const PRICE_SORT_LIMIT = 1000
+
 export interface ProductService {
   list(
     query: ProductListQuery,
@@ -108,6 +110,53 @@ function isNegativeValue(value: string | Decimal | null | undefined): boolean {
   }
 
   return parseDecimal(value).lt(0)
+}
+
+function lowestVariantPrice(product: PublicProductDto): Decimal | null {
+  let lowest: Decimal | null = null
+
+  for (const variant of product.variants) {
+    if (!variant.price) {
+      continue
+    }
+
+    const amount = parseDecimal(variant.price.amount)
+
+    if (!lowest || amount.lt(lowest)) {
+      lowest = amount
+    }
+  }
+
+  return lowest
+}
+
+function compareByPrice(
+  left: PublicProductDto,
+  right: PublicProductDto,
+  direction: 'asc' | 'desc',
+): number {
+  const leftPrice = lowestVariantPrice(left)
+  const rightPrice = lowestVariantPrice(right)
+
+  if (!leftPrice && !rightPrice) {
+    return left.name.localeCompare(right.name)
+  }
+
+  if (!leftPrice) {
+    return 1
+  }
+
+  if (!rightPrice) {
+    return -1
+  }
+
+  const comparison = leftPrice.cmp(rightPrice)
+
+  if (comparison === 0) {
+    return left.name.localeCompare(right.name)
+  }
+
+  return direction === 'asc' ? comparison : -comparison
 }
 
 export function createProductService({
@@ -268,11 +317,63 @@ export function createProductService({
       const skip = (query.page - 1) * query.pageSize
       const includeUnpublished = canManage ? true : false
       const includeArchived = canManage ? query.includeArchived : false
+      const priceSort = query.sort === 'price_asc' || query.sort === 'price_desc'
+
+      if (!canManage && priceSort) {
+        const { items, total } = await products.findMany({
+          skip: 0,
+          take: PRICE_SORT_LIMIT + 1,
+          categoryId: query.categoryId,
+          categorySlug: query.categorySlug,
+          productType: query.productType,
+          search: query.search,
+          materialId: query.materialId,
+          materialCode: query.materialCode,
+          activeVariantsOnly: true,
+          sort: 'newest',
+          includeUnpublished,
+          includeArchived,
+        })
+
+        if (total > PRICE_SORT_LIMIT) {
+          throw new ValidationError(
+            `Price sorting supports at most ${PRICE_SORT_LIMIT} products. Narrow your filters.`,
+          )
+        }
+
+        const productsWithPrices = await Promise.all(items.map(toPublicProduct))
+        const sorted = productsWithPrices
+          .sort((left, right) =>
+            compareByPrice(
+              left,
+              right,
+              query.sort === 'price_asc' ? 'asc' : 'desc',
+            ),
+          )
+          .slice(skip, skip + query.pageSize)
+
+        return {
+          items: sorted,
+          pagination: {
+            page: query.page,
+            pageSize: query.pageSize,
+            total,
+            totalPages: total === 0 ? 0 : Math.ceil(total / query.pageSize),
+          },
+        }
+      }
+
       const { items, total } = await products.findMany({
         skip,
         take: query.pageSize,
         categoryId: query.categoryId,
+        categorySlug: query.categorySlug,
         productType: query.productType,
+        search: query.search,
+        materialId: query.materialId,
+        materialCode: query.materialCode,
+        activeVariantsOnly: !canManage,
+        sort: query.sort,
         includeUnpublished,
         includeArchived,
       })
