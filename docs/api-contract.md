@@ -63,6 +63,9 @@ Internal error messages are replaced with `Internal server error` when `NODE_ENV
 | `custom-requests:manage` | OWNER, MANAGER | List all custom requests and change review status |
 | `quotations:read-own` | CUSTOMER | Read own quotations |
 | `quotations:manage` | OWNER, MANAGER | Create, update and send quotations |
+| `orders:create-own` | CUSTOMER | Direct catalog checkout |
+| `orders:read-own` | CUSTOMER | Read own orders |
+| `orders:manage` | OWNER, MANAGER | Dashboard order access, status updates and manual payment confirmation |
 
 Public reads require no authentication. Optional authentication grants staff-only read options when the session is valid.
 
@@ -608,6 +611,181 @@ Customers receive only their own quotations. Managers can filter by `status`, `c
 Expiry is lazy: list, detail, accept and reject mark overdue `SENT` quotations as `EXPIRED`. If no other draft or sent quotation remains for the linked request, the request also becomes `EXPIRED`. Expired quotations cannot be accepted.
 
 Statuses: `DRAFT`, `SENT`, `ACCEPTED`, `REJECTED`, `EXPIRED`.
+
+## Orders
+
+Customers create catalog orders and read their own orders. Managers read all orders and change status. All money fields are server-computed decimal strings.
+
+### `POST /orders`
+
+Requires `orders:create-own`.
+
+```json
+{
+  "items": [
+    {
+      "variantId": "uuid",
+      "quantity": 2,
+      "size": "16",
+      "notes": "Gift wrap"
+    }
+  ],
+  "delivery": {
+    "method": "DELIVERY",
+    "address": {
+      "recipientName": "Alice",
+      "phone": "+5511999999999",
+      "street": "Main Street",
+      "number": "100",
+      "complement": "Apt 2",
+      "neighborhood": "Center",
+      "city": "Sao Paulo",
+      "state": "SP",
+      "postalCode": "01000-000",
+      "country": "BR"
+    }
+  },
+  "paymentMethod": "PIX",
+  "notes": "Deliver after 5 pm"
+}
+```
+
+`delivery` is either `{ "method": "PICKUP" }` or `{ "method": "DELIVERY", "address": {...} }`. `paymentMethod` is `PIX`, `CREDIT_CARD` or `PAYMENT_ON_PICKUP`. Pickup payment requires the `PICKUP` delivery method. Up to 50 lines per order.
+
+The server recalculates each line from the latest rate, active rule and variant data. It stores an immutable pricing snapshot and copies product, variant and customization details into the order. The client cannot set prices or totals. Response `201`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "order": {
+      "id": "uuid",
+      "orderNumber": "ORD-20261203-1A2B3C4D",
+      "status": "PENDING_PAYMENT",
+      "paymentStatus": "PENDING",
+      "currency": "BRL",
+      "subtotal": "1700.00",
+      "total": "1700.00",
+      "deliveryMethod": "DELIVERY",
+      "delivery": {},
+      "notes": "Deliver after 5 pm",
+      "items": [],
+      "payment": {
+        "id": "uuid",
+        "method": "PIX",
+        "status": "PENDING",
+        "amount": "1700.00",
+        "currency": "BRL",
+        "instructions": {}
+      },
+      "statusHistory": []
+    }
+  },
+  "message": "Order created successfully"
+}
+```
+
+Customer order items omit internal snapshots. Payment initialization happens after the order commit; instructions contain provider-specific data.
+
+### `POST /orders/from-quotation`
+
+Requires an authenticated user. Managers can convert any accepted quotation. Customers can convert only their own quotation. Body:
+
+```json
+{
+  "quotationId": "uuid",
+  "delivery": { "method": "PICKUP" },
+  "paymentMethod": "PAYMENT_ON_PICKUP",
+  "notes": "Call before pickup"
+}
+```
+
+The quotation must be `ACCEPTED`, unexpired and have a positive final price. Each quotation converts at most once. The order line snapshots the agreed quotation breakdown with source `QUOTATION`; no live rate or rule is recalculated.
+
+### `GET /orders`
+
+Requires authentication. Customers receive only their own orders (`orders:read-own` behavior). Managers receive the admin shape. Query: `page`, `pageSize`, `status`, `paymentStatus`, `customerId` (manager only), `search`, `from`, `to`.
+
+### `GET /orders/:id`
+
+Customers receive `404` for another customer's order. Managers receive full detail.
+
+### Dashboard orders
+
+Requires `orders:manage`.
+
+- `GET /dashboard/orders` with the same query parameters as `GET /orders`
+- `GET /dashboard/orders/:id`
+- `PATCH /dashboard/orders/:id/status` with `{ "status": "...", "reason": "..." }`
+
+Allowed order transitions:
+
+```text
+PENDING_PAYMENT -> CONFIRMED | CANCELLED
+CONFIRMED       -> IN_PRODUCTION | CANCELLED
+IN_PRODUCTION   -> READY | CANCELLED
+READY           -> DELIVERED | CANCELLED
+DELIVERED       -> terminal
+CANCELLED       -> terminal
+```
+
+`CONFIRMED` requires `paymentStatus=PAID`, except for a `PAYMENT_ON_PICKUP` payment that staff may confirm manually. Every transition appends an order status history row.
+
+Admin order responses add customer data, quotation ID, full pricing snapshots, all payments with provider data and status history. Internal costs, margins, rate metadata, rule metadata and provider event payloads are never included in customer responses.
+
+## Payments
+
+### `POST /payments/webhook`
+
+Public endpoint with mandatory signature. The raw request body is signed with HMAC-SHA256 using `PAYMENT_WEBHOOK_SECRET`. The mock provider expects the lowercase hex digest in `x-mock-signature`.
+
+```json
+{
+  "id": "evt_123",
+  "type": "PAYMENT_SUCCEEDED",
+  "data": {
+    "paymentId": "mock_provider_payment_id",
+    "amount": "1700.0000",
+    "currency": "BRL"
+  }
+}
+```
+
+Types: `PAYMENT_SUCCEEDED`, `PAYMENT_FAILED`, `PAYMENT_REFUNDED`, `PAYMENT_PARTIALLY_REFUNDED`. `amount` and `currency` are optional; when supplied they must match the stored payment.
+
+The payment is resolved by provider payment ID. Invalid signatures return `401`. Unknown payments return `404`. Invalid transition or mismatched amount returns `400`/`409`. A successful `PAYMENT_SUCCEEDED` moves a `PENDING_PAYMENT` order to `CONFIRMED` and the payment to `PAID`.
+
+Duplicate `id` values are idempotent. They return `200` with:
+
+```json
+{
+  "success": true,
+  "data": {
+    "result": {
+      "processed": false,
+      "duplicate": true,
+      "orderId": "uuid"
+    }
+  },
+  "message": "Payment webhook processed successfully"
+}
+```
+
+### `POST /dashboard/payments/:id/confirm`
+
+Requires `orders:manage`. Body optionally `{ "reason": "Paid at counter" }`. Only `PAYMENT_ON_PICKUP` payments can be confirmed manually. The payment becomes `PAID`; a `PENDING_PAYMENT` order becomes `CONFIRMED`. Confirming an already-paid payment is idempotent.
+
+### Payment statuses
+
+```text
+PENDING -> PAID | FAILED
+PAID    -> REFUNDED | PARTIALLY_REFUNDED
+PARTIALLY_REFUNDED -> REFUNDED
+FAILED  -> terminal
+REFUNDED -> terminal
+```
+
+Same-status updates are treated as idempotent.
 
 ## Conventions
 

@@ -4,7 +4,7 @@
 
 Backend for a single-shop jewelry e-commerce and production management platform. The application is a modular monolith built with Node.js, TypeScript, Hono, PostgreSQL and Prisma.
 
-Current status: Phase 3 (materials, catalog and pricing). Authentication, employee management, product catalog and live pricing are implemented. Orders, quotations, payments and production are not.
+Current status: Phase 5 (orders and payments). Authentication, catalog, pricing, customers, custom requests, quotations, orders, and mock payment processing are implemented. Production tracking and notifications are not.
 
 ## Stack
 
@@ -33,7 +33,14 @@ src/
 │   ├── categories/     # product categories
 │   ├── catalog/        # products, images and variants
 │   ├── pricing/        # rates, rules, engine and calculations
+│   ├── customers/      # customer profiles
+│   ├── custom-requests/# commission requests and attachments
+│   ├── quotations/     # custom quotation lifecycle
+│   ├── orders/         # order lifecycle, snapshots and history
+│   ├── payments/       # payment records, webhook and manual confirmation
 │   └── health/
+├── integrations/
+│   └── payments/       # provider contract, mock provider and factory
 ├── shared/
 │   ├── auth/           # roles and permissions
 │   ├── database/       # Prisma client lifecycle and error mapping
@@ -51,7 +58,7 @@ src/
 └── server.ts           # process entry point
 ```
 
-Planned domains: `customers`, `quotations`, `orders`, `payments`, `production`, `notifications`, `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
+Planned domains: `production`, `notifications`, `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
 
 ## Layering rules
 
@@ -92,6 +99,8 @@ Planned domains: `customers`, `quotations`, `orders`, `payments`, `production`, 
 | `STORAGE_DRIVER` | `local`; defaults to `local` |
 | `STORAGE_LOCAL_DIR` | Local upload directory; defaults to `storage/uploads` |
 | `STORAGE_MAX_FILE_BYTES` | Upload size limit; defaults to `5242880`, maximum `52428800` |
+| `PAYMENT_PROVIDER` | `mock`; defaults to `mock` |
+| `PAYMENT_WEBHOOK_SECRET` | Optional with mock development fallback, minimum 16 characters; required in production |
 
 Invalid configuration aborts startup with a readable issue list. `prisma.config.ts` also loads `.env` because Prisma CLI does not load it automatically in v7.
 
@@ -117,6 +126,11 @@ Catalog tables:
 | `custom_order_requests` | Customer commission requests with optional material and purity |
 | `custom_request_attachments` | Protected reference-image metadata and storage keys |
 | `quotations` | Direct jewelry spec, cost breakdown, final price and lifecycle |
+| `orders` | Order header, delivery snapshot, totals and lifecycle |
+| `order_items`, `order_customizations` | Purchased lines and custom-order detail |
+| `pricing_snapshots` | Immutable rate, rule and price breakdown for each line |
+| `payments`, `payment_events` | Payment state and idempotent provider events |
+| `order_status_history` | Append-only order and payment status transitions |
 
 Database-level invariants:
 
@@ -126,6 +140,9 @@ Database-level invariants:
 - A pricing rule cannot target a product and a category at the same time.
 - Partial unique indexes enforce one active rule per global, product or category scope.
 - Migration `20261127132745_phase3_catalog_pricing` seeds Gold, Silver and five purities.
+- Orders require unique order numbers and at most one order per quotation.
+- Payment provider event IDs are globally unique; provider payment IDs are unique per provider.
+- Order, payment, snapshot and line amounts are non-negative; quantities and payment amounts are positive.
 
 ## Pricing
 
@@ -160,6 +177,29 @@ Database-level invariants:
 - Expiry is lazy on list, detail, accept and reject. A `SENT` quote past `expiresAt` becomes `EXPIRED`; the linked request becomes `EXPIRED` only when no other `DRAFT` or `SENT` quote remains.
 - Status synchronization is done in the service after the quote write. A database transaction would tighten the multi-row update; current sequences are ordered so failures leave a recoverable draft/sent state.
 
+## Orders
+
+- Customers create catalog orders directly; managers can create an order from an accepted, unexpired quotation.
+- The service recalculates every catalog line server-side with the current rate and active pricing rule. Clients cannot submit prices.
+- Each line stores a `PricingSnapshot` with the material, purity, weight, rate ID and timestamp, rule ID/name/version and full calculated breakdown.
+- Product names, variant names, customization details and delivery fields are copied into the order so later catalog edits do not rewrite history.
+- Order amounts are `Decimal` strings. `subtotal` equals `total` in this phase; shipping and discounts are not modeled yet.
+- Status transitions are `PENDING_PAYMENT -> CONFIRMED -> IN_PRODUCTION -> READY -> DELIVERED`, with cancellation allowed before delivery.
+- `CONFIRMED` requires a `PAID` payment or a `PAYMENT_ON_PICKUP` payment, which a manager can confirm manually.
+- Customers see only their own orders and a safe DTO. Managers see all orders with customer, payment provider data and internal pricing snapshots.
+- Checkout creates and commits the order first, then initializes the provider payment. Provider failure marks the payment failed but retains the order.
+
+## Payments
+
+- `PaymentProvider` isolates create-payment and webhook verification. The only implementation is `mock`.
+- PIX and card payments start as `PENDING`; pickup payments are confirmed manually by staff after payment at the counter.
+- The webhook endpoint is unauthenticated but requires a valid HMAC-SHA256 payload signature.
+- Webhook amounts and currencies must match the stored payment when supplied.
+- Processing is idempotent: `PaymentEvent.providerEventId` is unique, and duplicates return success without changing state.
+- Successful payment in `PENDING_PAYMENT` moves the order to `CONFIRMED` in the same database transaction.
+- Payment and order status changes append rows to `order_status_history`.
+- Refund events update payment and order payment status; they do not currently restock or reverse production work.
+
 ## Storefront
 
 - Public storefront routes are read-only and unauthenticated.
@@ -184,6 +224,7 @@ Database-level invariants:
 - Role permissions are enforced server-side by middleware.
 - Public catalog endpoints hide inactive, unpublished and archived records by default.
 - Frontend-provided prices and permissions are never trusted.
+- Payment webhooks require an HMAC-SHA256 signature in constant-time comparison.
 - Internal errors are hidden in production responses.
 
 ## Docker

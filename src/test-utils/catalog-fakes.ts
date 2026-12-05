@@ -488,6 +488,7 @@ export class InMemoryPricingRuleRepository implements PricingRuleRepository {
       additionalCosts: new Decimal(data.additionalCosts),
       marginPercentage: new Decimal(data.marginPercentage),
       manualAdjustment: new Decimal(data.manualAdjustment),
+      version: 1,
       isActive: data.isActive,
       productId: data.productId ?? null,
       categoryId: data.categoryId ?? null,
@@ -542,6 +543,7 @@ export class InMemoryPricingRuleRepository implements PricingRuleRepository {
       rule.categoryId = data.categoryId
     }
 
+    rule.version += 1
     rule.updatedAt = new Date()
     return rule
   }

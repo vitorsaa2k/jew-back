@@ -351,3 +351,83 @@ npm run dev
 - Wrap quotation status and request status changes in a transaction.
 - Add notification events for quotation lifecycle and customer request review.
 - Add batched product pricing or a cached price projection for storefront lists.
+
+## Phase 5 - Orders and payments
+
+Status: complete (2026-12-03)
+
+### Completed
+
+- Added `Order`, `OrderItem`, `OrderCustomization`, `PricingSnapshot`, `Payment`, `PaymentEvent` and `OrderStatusHistory` models with lifecycle enums.
+- Added migration `20261203230453_phase5_orders_payments` and follow-up constraint migration `20261203231500_phase5_order_constraints`.
+- Added `PricingRule.version`; every rule update increments it and every material price snapshot stores it.
+- Implemented customer catalog checkout with server-side price recalculation, immutable snapshots and copied product/customization data.
+- Implemented accepted-quotation conversion with one order per quotation and a `QUOTATION` pricing snapshot.
+- Implemented order status rules, append-only status history and manager dashboard endpoints.
+- Implemented payment provider abstraction, mock provider, signed webhook, idempotent provider events and manual pickup confirmation.
+- Added customer-safe and admin order DTOs. Internal costs, margins, rate/rule IDs and provider metadata stay manager-only.
+- Added in-memory order/payment repositories, route tests and a PostgreSQL integration test for order, snapshot, webhook and status persistence.
+- Updated API contract, architecture, decisions, README and `.env.example`.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Customers create orders without client prices | Met | Route tests assert server-computed `1700.00` totals and ignore snapshot data from customer responses. |
+| Pricing history survives later changes | Met | Snapshots store material, rate, rule version and full breakdown; integration test asserts persisted `pricingRuleVersion`. |
+| One order per accepted quotation | Met | Conversion route test and unique quotation constraint. |
+| Order transitions are enforced | Met | Invalid skip and unpaid confirmation return `409`; paid transition succeeds. |
+| Webhooks are authenticated and idempotent | Met | Signature, amount mismatch, success, replay and duplicate tests. |
+| Pickup payments are confirmed manually | Met | Manager confirmation succeeds; customer attempt returns `403`; PIX attempt returns `409`. |
+| Customer and manager views stay separated | Met | Cross-customer access returns `404`; managers receive customer and snapshot fields. |
+| Database constraints hold | Met | Follow-up CHECK constraints applied to development and test databases. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:generate` | Client generated |
+| `npm run prisma:migrate:deploy` | 6 migrations applied to development and `jew_test` databases |
+| `npm run typecheck` | Passed |
+| `npm test` | 29 files, 215 tests passed |
+| `npm run test:integration` | 3 files, 12 tests passed against PostgreSQL |
+| `npm run build` | Passed |
+
+### Current endpoints
+
+- Phase 1-4 endpoints remain.
+- `POST/GET /api/v1/orders`, `GET /api/v1/orders/:id`
+- `POST /api/v1/orders/from-quotation`
+- `GET /api/v1/dashboard/orders`, `GET /api/v1/dashboard/orders/:id`
+- `PATCH /api/v1/dashboard/orders/:id/status`
+- `POST /api/v1/payments/webhook`
+- `POST /api/v1/dashboard/payments/:id/confirm`
+
+### Known limitations
+
+- Mock payment provider only; no PIX/card gateway, redirect completion or retry endpoint.
+- Refunds update payment and order payment status but do not reverse production or restock items.
+- Provider transaction IDs and refund amounts are not fully modeled.
+- No shipping fee, coupon, partial payment or installment model; `subtotal` equals `total`.
+- No cancellation reason workflow beyond free-text status history.
+- Provider initialization runs after the order commit without a durable background retry.
+- Production tasks are not generated from orders yet.
+
+### Commands
+
+```bash
+docker compose up -d db
+npm run prisma:migrate:deploy
+npm test
+npm run test:integration
+npm run dev
+```
+
+### Next phase handoff
+
+- Add production tasks, assignment and progress transitions from confirmed orders.
+- Add provider-grade payment integration with retry, refund amounts and reconciliation.
+- Add notification events for order confirmation, payment and status changes.
+- Add shipment tracking, delivery completion and cancellation policies.
+- Add durable background processing for provider calls and webhook side effects.

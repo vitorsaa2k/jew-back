@@ -15,6 +15,9 @@ import { createProductService } from '../modules/catalog/product.service.ts'
 import { createCustomerService } from '../modules/customers/customer.service.ts'
 import { createCustomRequestService } from '../modules/custom-requests/custom-request.service.ts'
 import { createQuotationService } from '../modules/quotations/quotation.service.ts'
+import { createOrderService } from '../modules/orders/order.service.ts'
+import { createPaymentService } from '../modules/payments/payment.service.ts'
+import { createMockPaymentProvider } from '../integrations/payments/mock-payment.provider.ts'
 import {
   InMemoryCategoryRepository,
   InMemoryMaterialRepository,
@@ -29,8 +32,13 @@ import {
   InMemoryQuotationRepository,
   InMemoryStorageAdapter,
 } from './phase4-fakes.ts'
+import {
+  InMemoryOrderRepository,
+  InMemoryPaymentRepository,
+} from './phase5-fakes.ts'
 
 export const TEST_SESSION_SECRET = 'test-session-secret-with-at-least-32-characters'
+export const TEST_PAYMENT_WEBHOOK_SECRET = 'test-payment-webhook-secret-123456'
 
 export function createTestContext() {
   const users = new InMemoryUserRepository()
@@ -43,6 +51,10 @@ export function createTestContext() {
   const customers = new InMemoryCustomerRepository()
   const customRequests = new InMemoryCustomRequestRepository(customers, materials)
   const quotations = new InMemoryQuotationRepository(customers, customRequests, materials)
+  const orders = new InMemoryOrderRepository(customers)
+  const payments = new InMemoryPaymentRepository()
+  orders.bindPayments(payments)
+  payments.bindOrders(orders)
   const storage = new InMemoryStorageAdapter()
   const sessionService = createSessionService({
     sessions,
@@ -82,6 +94,19 @@ export function createTestContext() {
     customerService,
     materials,
   })
+  const paymentService = createPaymentService({
+    payments,
+    orders,
+    provider: createMockPaymentProvider({ secret: TEST_PAYMENT_WEBHOOK_SECRET }),
+  })
+  const orderService = createOrderService({
+    orders,
+    customerService,
+    products,
+    quotations,
+    pricing: pricingService,
+    paymentService,
+  })
   const app = createApp({
     authService,
     usersService,
@@ -96,6 +121,8 @@ export function createTestContext() {
     customerService,
     customRequestService,
     quotationService,
+    orderService,
+    paymentService,
   })
 
   return {
@@ -110,6 +137,8 @@ export function createTestContext() {
     customers,
     customRequests,
     quotations,
+    orders,
+    payments,
     storage,
     sessionService,
     authService,
@@ -123,6 +152,8 @@ export function createTestContext() {
     customerService,
     customRequestService,
     quotationService,
+    orderService,
+    paymentService,
   }
 }
 

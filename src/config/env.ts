@@ -37,6 +37,11 @@ const envSchema = z
       .min(1)
       .max(50_000_000)
       .default(5_242_880),
+    PAYMENT_PROVIDER: z.enum(['mock']).default('mock'),
+    PAYMENT_WEBHOOK_SECRET: z
+      .string()
+      .min(16, 'PAYMENT_WEBHOOK_SECRET must contain at least 16 characters')
+      .optional(),
   })
   .superRefine((value, ctx) => {
     if (value.SESSION_COOKIE_SAME_SITE === 'none' && value.SESSION_COOKIE_SECURE !== true) {
@@ -44,6 +49,14 @@ const envSchema = z
         code: 'custom',
         path: ['SESSION_COOKIE_SECURE'],
         message: 'SESSION_COOKIE_SECURE must be true when SESSION_COOKIE_SAME_SITE is "none"',
+      })
+    }
+
+    if (value.NODE_ENV === 'production' && !value.PAYMENT_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENT_WEBHOOK_SECRET'],
+        message: 'PAYMENT_WEBHOOK_SECRET is required in production',
       })
     }
   })

@@ -10,6 +10,7 @@ export function toPricingRuleDto(rule: PricingRuleRecord): PricingRuleDto {
     additionalCosts: decimalToApi(rule.additionalCosts, 4),
     marginPercentage: decimalToApi(rule.marginPercentage, 4),
     manualAdjustment: decimalToApi(rule.manualAdjustment, 4),
+    version: rule.version,
     isActive: rule.isActive,
     productId: rule.productId,
     categoryId: rule.categoryId,

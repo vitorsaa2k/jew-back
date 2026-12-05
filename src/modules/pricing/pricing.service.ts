@@ -145,6 +145,7 @@ export function createPricingService({ rates, rules }: PricingServiceDeps): Pric
         rateSource: rate.source,
         pricingRuleId: rule.id,
         pricingRuleName: rule.name,
+        pricingRuleVersion: rule.version,
       }
     },
   }

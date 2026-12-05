@@ -104,6 +104,7 @@ export interface VariantPriceResult {
   rateSource?: string
   pricingRuleId?: string
   pricingRuleName?: string
+  pricingRuleVersion?: number
 }
 
 export interface PublicCalculationDto {
@@ -125,4 +126,5 @@ export interface AdminCalculationDto extends PublicCalculationDto {
   rateSource?: string
   pricingRuleId?: string
   pricingRuleName?: string
+  pricingRuleVersion?: number
 }

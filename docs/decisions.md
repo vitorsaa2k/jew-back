@@ -163,3 +163,35 @@ No scheduler is required. List, detail, accept and reject operations mark overdu
 Status: accepted (Phase 4)
 
 Storefront prices come from live rate and rule calculation, not a stored column, so `price_asc` and `price_desc` cannot use a plain SQL order. The service loads up to 1000 matching products, prices them, sorts by the lowest active variant price and paginates. More than 1000 matches returns a validation error. The cap bounds memory and query work; clients must narrow filters instead of requesting an unbounded catalog sort.
+
+## ADR-026: Orders use immutable pricing snapshots
+
+Status: accepted (Phase 5)
+
+Every order line stores the complete price calculation that was accepted: material, purity, weight, reference rate ID and timestamp, pricing rule ID/name/version, intermediate costs and final line values. Later rate, rule, product or variant changes must not rewrite an existing order. Product and variant names, customization text and delivery data are also copied into the order. Catalog foreign keys remain nullable references for analytics, not sources of historical truth.
+
+## ADR-027: Checkout commits before provider initialization
+
+Status: accepted (Phase 5)
+
+The order, lines, snapshot, pending payment and creation history are written in one database transaction. The payment provider is called only after commit, so a slow or failed provider cannot roll back a valid order. Provider failure marks the payment and order payment status `FAILED`; a future retry flow can create a new attempt without losing the order.
+
+## ADR-028: Provider payment state is event-driven and idempotent
+
+Status: accepted (Phase 5)
+
+Payment status changes come from verified provider events or an explicit staff confirmation, never from client-supplied prices or statuses. `PaymentEvent.providerEventId` is unique. On webhook receipt, the service first checks for an existing event, then applies the status transition and order history in one transaction. Duplicate events return success without reprocessing, including when the payment has since moved to a later state.
+
+The provider contract (`createPayment`, `verifyWebhook`) lives in `src/integrations/payments`. The mock implementation signs raw bodies with HMAC-SHA256 and supplies PIX/card instructions for local development. Real providers can be added behind the same contract and factory.
+
+## ADR-029: Pickup payments use manual confirmation
+
+Status: accepted (Phase 5)
+
+`PAYMENT_ON_PICKUP` orders remain `PENDING_PAYMENT` until a manager confirms the payment from the dashboard. Manual confirmation records a `PAYMENT_CONFIRMED_MANUALLY` event, the acting user, an optional reason and a status history row. PIX and card payments cannot be confirmed manually; they require a verified provider event.
+
+## ADR-030: Dashboard and customer order shapes are separate
+
+Status: accepted (Phase 5)
+
+Customer order responses expose only order state, safe line data, delivery, payment instructions and timestamps. Manager responses add customer identity, quotation linkage, full pricing snapshots, all payment attempts with provider metadata, and full status history. Separation prevents internal costs, margins, rate/rule metadata and provider internals from leaking through customer endpoints by accident.

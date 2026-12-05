@@ -62,7 +62,13 @@ export function createPricingRuleRepository(db: PrismaClient): PricingRuleReposi
     },
 
     update(id: string, data: UpdatePricingRuleInput): Promise<PricingRuleRecord> {
-      return db.pricingRule.update({ where: { id }, data })
+      return db.pricingRule.update({
+        where: { id },
+        data: {
+          ...data,
+          version: { increment: 1 },
+        },
+      })
     },
   }
 }

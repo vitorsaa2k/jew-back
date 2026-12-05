@@ -8,6 +8,7 @@ export interface PricingRuleRecord {
   additionalCosts: Decimal
   marginPercentage: Decimal
   manualAdjustment: Decimal
+  version: number
   isActive: boolean
   productId: string | null
   categoryId: string | null
@@ -47,6 +48,7 @@ export interface PricingRuleDto {
   additionalCosts: string
   marginPercentage: string
   manualAdjustment: string
+  version: number
   isActive: boolean
   productId: string | null
   categoryId: string | null

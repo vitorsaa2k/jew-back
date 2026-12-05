@@ -39,6 +39,61 @@ enum QuotationStatus {
   EXPIRED
 }
 
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  IN_PRODUCTION
+  READY
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum PaymentMethod {
+  PIX
+  CREDIT_CARD
+  PAYMENT_ON_PICKUP
+}
+
+enum DeliveryMethod {
+  PICKUP
+  DELIVERY
+}
+
+enum OrderItemSource {
+  CATALOG
+  QUOTATION
+}
+
+enum OrderEventSource {
+  ORDER_CREATED
+  MANAGER
+  PAYMENT_WEBHOOK
+  PAYMENT_MANUAL
+}
+
+enum PricingSnapshotSource {
+  FIXED_PRICE
+  MATERIAL_BASED
+  QUOTATION
+}
+
+enum PaymentEventType {
+  PAYMENT_CREATED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  PAYMENT_REFUNDED
+  PAYMENT_PARTIALLY_REFUNDED
+  PAYMENT_CONFIRMED_MANUALLY
+}
+
 model User {
   id           String    @id @default(uuid()) @db.Uuid
   name         String
@@ -210,6 +265,7 @@ model PricingRule {
   additionalCosts       Decimal          @default(0) @map("additional_costs") @db.Decimal(18, 4)
   marginPercentage      Decimal          @default(0) @map("margin_percentage") @db.Decimal(7, 4)
   manualAdjustment      Decimal          @default(0) @map("manual_adjustment") @db.Decimal(18, 4)
+  version               Int              @default(1)
   isActive              Boolean          @default(true) @map("is_active")
   productId             String?          @map("product_id") @db.Uuid
   product               Product?         @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -246,6 +302,7 @@ model Customer {
 
   customRequests CustomOrderRequest[]
   quotations     Quotation[]
+  orders         Order[]
 
   @@index([name])
   @@index([phone])
@@ -269,8 +326,9 @@ model CustomOrderRequest {
   createdAt                 DateTime            @default(now()) @map("created_at")
   updatedAt                 DateTime            @updatedAt @map("updated_at")
 
-  attachments CustomRequestAttachment[]
-  quotations  Quotation[]
+  attachments         CustomRequestAttachment[]
+  quotations          Quotation[]
+  orderCustomizations OrderCustomization[]
 
   @@index([customerId, status])
   @@index([status])
@@ -324,10 +382,186 @@ model Quotation {
   rejectedAt                DateTime?           @map("rejected_at")
   createdAt                 DateTime            @default(now()) @map("created_at")
   updatedAt                 DateTime            @updatedAt @map("updated_at")
+  order                     Order?
 
   @@index([customerId, status])
   @@index([status, expiresAt])
   @@index([customRequestId])
   @@index([createdAt])
   @@map("quotations")
+}
+
+model Order {
+  id          String        @id @default(uuid()) @db.Uuid
+  orderNumber String        @unique @map("order_number")
+  customerId  String        @map("customer_id") @db.Uuid
+  customer    Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  quotationId String?       @unique @map("quotation_id") @db.Uuid
+  quotation   Quotation?    @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  status      OrderStatus   @default(PENDING_PAYMENT)
+  paymentStatus PaymentStatus @default(PENDING) @map("payment_status")
+  currency    String        @db.VarChar(3)
+  subtotal    Decimal       @db.Decimal(18, 4)
+  total       Decimal       @db.Decimal(18, 4)
+  deliveryMethod  DeliveryMethod @map("delivery_method")
+  deliveryRecipient String?  @map("delivery_recipient")
+  deliveryPhone   String?    @map("delivery_phone")
+  deliveryStreet  String?    @map("delivery_street")
+  deliveryNumber  String?    @map("delivery_number")
+  deliveryComplement String? @map("delivery_complement")
+  deliveryNeighborhood String? @map("delivery_neighborhood")
+  deliveryCity   String?     @map("delivery_city")
+  deliveryState  String?     @map("delivery_state")
+  deliveryPostalCode String? @map("delivery_postal_code")
+  deliveryCountry String?    @map("delivery_country")
+  notes       String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  items         OrderItem[]
+  payments      Payment[]
+  statusHistory OrderStatusHistory[]
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([orderNumber])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String          @id @default(uuid()) @db.Uuid
+  orderId     String          @map("order_id") @db.Uuid
+  order       Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String?         @map("product_id") @db.Uuid
+  variantId   String?         @map("variant_id") @db.Uuid
+  source      OrderItemSource @default(CATALOG)
+  productName String          @map("product_name")
+  variantName String?         @map("variant_name")
+  quantity    Int
+  unitPrice   Decimal         @map("unit_price") @db.Decimal(18, 4)
+  totalPrice  Decimal         @map("total_price") @db.Decimal(18, 4)
+  currency    String          @db.VarChar(3)
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  customization OrderCustomization?
+  snapshot      PricingSnapshot?
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model OrderCustomization {
+  id                    String              @id @default(uuid()) @db.Uuid
+  orderItemId           String              @unique @map("order_item_id") @db.Uuid
+  orderItem             OrderItem           @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  customRequestId       String?             @map("custom_request_id") @db.Uuid
+  customRequest         CustomOrderRequest? @relation(fields: [customRequestId], references: [id], onDelete: SetNull)
+  jewelryType           String?             @map("jewelry_type")
+  description           String?
+  size                  String?
+  customizationRequirements String?         @map("customization_requirements")
+  notes                 String?
+  createdAt             DateTime            @default(now()) @map("created_at")
+
+  @@index([customRequestId])
+  @@map("order_customizations")
+}
+
+model PricingSnapshot {
+  id                    String                @id @default(uuid()) @db.Uuid
+  orderItemId           String                @unique @map("order_item_id") @db.Uuid
+  orderItem             OrderItem             @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  source                PricingSnapshotSource
+  quantity              Int
+  currency              String                @db.VarChar(3)
+  materialId            String?               @map("material_id") @db.Uuid
+  materialCode          String?               @map("material_code")
+  materialName          String?               @map("material_name")
+  purityId              String?               @map("purity_id") @db.Uuid
+  purityCode            String?               @map("purity_code")
+  purityName            String?               @map("purity_name")
+  purityFactor          Decimal?              @map("purity_factor") @db.Decimal(6, 4)
+  weightGrams           Decimal?              @map("weight_grams") @db.Decimal(10, 4)
+  referencePricePerGram Decimal?              @map("reference_price_per_gram") @db.Decimal(18, 4)
+  referenceRateId       String?               @map("reference_rate_id") @db.Uuid
+  referenceRateRecordedAt DateTime?           @map("reference_rate_recorded_at")
+  materialCost          Decimal               @default(0) @map("material_cost") @db.Decimal(18, 4)
+  laborCost             Decimal               @default(0) @map("labor_cost") @db.Decimal(18, 4)
+  additionalCosts       Decimal               @default(0) @map("additional_costs") @db.Decimal(18, 4)
+  discount              Decimal               @default(0) @db.Decimal(18, 4)
+  materialLossAllowance Decimal?              @map("material_loss_allowance") @db.Decimal(6, 4)
+  marginPercentage      Decimal?              @map("margin_percentage") @db.Decimal(7, 4)
+  manualAdjustment      Decimal               @default(0) @map("manual_adjustment") @db.Decimal(18, 4)
+  baseCost              Decimal?              @map("base_cost") @db.Decimal(18, 4)
+  unroundedUnitPrice    Decimal?              @map("unrounded_unit_price") @db.Decimal(18, 4)
+  unitPrice             Decimal               @map("unit_price") @db.Decimal(18, 4)
+  totalPrice            Decimal               @map("total_price") @db.Decimal(18, 4)
+  finalPrice            Decimal               @map("final_price") @db.Decimal(18, 4)
+  pricingRuleId         String?               @map("pricing_rule_id") @db.Uuid
+  pricingRuleName       String?               @map("pricing_rule_name")
+  pricingRuleVersion    Int?                  @map("pricing_rule_version")
+  createdAt             DateTime              @default(now()) @map("created_at")
+
+  @@index([materialId])
+  @@index([purityId])
+  @@index([pricingRuleId])
+  @@map("pricing_snapshots")
+}
+
+model Payment {
+  id                String          @id @default(uuid()) @db.Uuid
+  orderId           String          @map("order_id") @db.Uuid
+  order             Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method            PaymentMethod
+  status            PaymentStatus   @default(PENDING)
+  amount            Decimal         @db.Decimal(18, 4)
+  currency          String          @db.VarChar(3)
+  provider          String
+  providerPaymentId String?         @map("provider_payment_id")
+  instructions      Json?
+  metadata          Json?
+  paidAt            DateTime?       @map("paid_at")
+  failedAt          DateTime?       @map("failed_at")
+  refundedAt        DateTime?       @map("refunded_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  events PaymentEvent[]
+
+  @@unique([provider, providerPaymentId])
+  @@index([orderId, status])
+  @@index([providerPaymentId])
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id              String           @id @default(uuid()) @db.Uuid
+  paymentId       String           @map("payment_id") @db.Uuid
+  payment         Payment          @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  providerEventId String           @unique @map("provider_event_id")
+  type            PaymentEventType
+  payload         Json?
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  @@index([paymentId, createdAt])
+  @@map("payment_events")
+}
+
+model OrderStatusHistory {
+  id                 String         @id @default(uuid()) @db.Uuid
+  orderId            String         @map("order_id") @db.Uuid
+  order              Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus         OrderStatus?   @map("from_status")
+  toStatus           OrderStatus?   @map("to_status")
+  fromPaymentStatus  PaymentStatus? @map("from_payment_status")
+  toPaymentStatus    PaymentStatus? @map("to_payment_status")
+  source             OrderEventSource
+  actorUserId        String?        @map("actor_user_id") @db.Uuid
+  reason             String?
+  createdAt          DateTime       @default(now()) @map("created_at")
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
 }

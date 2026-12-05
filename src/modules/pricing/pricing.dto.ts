@@ -40,5 +40,6 @@ export function toAdminCalculationDto(input: {
     rateSource: input.result.rateSource,
     pricingRuleId: input.result.pricingRuleId,
     pricingRuleName: input.result.pricingRuleName,
+    pricingRuleVersion: input.result.pricingRuleVersion,
   }
 }

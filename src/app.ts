@@ -17,6 +17,14 @@ import {
 } from './modules/customers/customer.routes.ts'
 import { createCustomRequestRoutes } from './modules/custom-requests/custom-request.routes.ts'
 import { createQuotationRoutes } from './modules/quotations/quotation.routes.ts'
+import {
+  createOrderDashboardRoutes,
+  createOrderRoutes,
+} from './modules/orders/order.routes.ts'
+import {
+  createPaymentDashboardRoutes,
+  createPaymentWebhookRoutes,
+} from './modules/payments/payment.routes.ts'
 import { createAppDependencies } from './container.ts'
 import type { AppDependencies } from './container.ts'
 import { errorHandler } from './shared/errors/error-handler.ts'
@@ -121,6 +129,33 @@ export function createApp(dependencies: AppDependencies = createAppDependencies(
     '/quotations',
     createQuotationRoutes({
       quotationService: dependencies.quotationService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/orders',
+    createOrderRoutes({
+      orderService: dependencies.orderService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/dashboard/orders',
+    createOrderDashboardRoutes({
+      orderService: dependencies.orderService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/payments',
+    createPaymentWebhookRoutes({
+      paymentService: dependencies.paymentService,
+    }),
+  )
+  api.route(
+    '/dashboard/payments',
+    createPaymentDashboardRoutes({
+      paymentService: dependencies.paymentService,
       sessionService: dependencies.sessionService,
     }),
   )

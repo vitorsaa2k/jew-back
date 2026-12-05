@@ -36,6 +36,13 @@ import type { CustomRequestService } from './modules/custom-requests/custom-requ
 import { createQuotationRepository } from './modules/quotations/quotation.repository.prisma.ts'
 import { createQuotationService } from './modules/quotations/quotation.service.ts'
 import type { QuotationService } from './modules/quotations/quotation.service.ts'
+import { createOrderRepository } from './modules/orders/order.repository.prisma.ts'
+import { createOrderService } from './modules/orders/order.service.ts'
+import type { OrderService } from './modules/orders/order.service.ts'
+import { createPaymentRepository } from './modules/payments/payment.repository.prisma.ts'
+import { createPaymentService } from './modules/payments/payment.service.ts'
+import type { PaymentService } from './modules/payments/payment.service.ts'
+import { createPaymentProvider } from './integrations/payments/payment-provider.factory.ts'
 
 export interface AppDependencies {
   authService: AuthService
@@ -51,6 +58,8 @@ export interface AppDependencies {
   customerService: CustomerService
   customRequestService: CustomRequestService
   quotationService: QuotationService
+  orderService: OrderService
+  paymentService: PaymentService
 }
 
 export function createAppDependencies(): AppDependencies {
@@ -65,9 +74,24 @@ export function createAppDependencies(): AppDependencies {
   const customerRepository = createCustomerRepository(prisma)
   const customRequests = createCustomRequestRepository(prisma)
   const quotations = createQuotationRepository(prisma)
+  const orders = createOrderRepository(prisma)
+  const payments = createPaymentRepository(prisma)
   const storage = createLocalStorageAdapter({ directory: env.STORAGE_LOCAL_DIR })
   const pricingService = createPricingService({ rates, rules })
   const customerService = createCustomerService({ customers: customerRepository, users })
+  const paymentService = createPaymentService({
+    payments,
+    orders,
+    provider: createPaymentProvider(env),
+  })
+  const orderService = createOrderService({
+    orders,
+    customerService,
+    products,
+    quotations,
+    pricing: pricingService,
+    paymentService,
+  })
 
   return {
     sessionService,
@@ -104,5 +128,7 @@ export function createAppDependencies(): AppDependencies {
       customerService,
       materials,
     }),
+    orderService,
+    paymentService,
   }
 }
