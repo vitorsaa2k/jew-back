@@ -84,6 +84,8 @@ Override the default test database with `TEST_DATABASE_URL`.
 - Orders: customer checkout, accepted-quotation conversion, pricing snapshots, status history
 - Payments: mock provider initialization, signed webhook, manual pickup confirmation
 - Dashboard orders: list/detail, status transitions, customer and internal pricing data
+- Production: generated tasks, manager assignment and history, employee task updates and image attachments
+- Employee tasks: assigned task list/detail under `/api/v1/employee/tasks`
 
 See [API contract](docs/api-contract.md) for request and response details.
 

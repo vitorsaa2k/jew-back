@@ -10,7 +10,7 @@ import { hasPermission, PERMISSIONS } from '../../shared/auth/permissions.ts'
 import type { StorageAdapter } from '../../shared/storage/storage.ts'
 import type { CustomerService } from '../customers/customer.service.ts'
 import type { MaterialRepository } from '../materials/material.repository.ts'
-import { prepareImageUpload } from './attachment-file.ts'
+import { prepareImageUpload } from '../../shared/storage/image-upload.ts'
 import { toAttachmentDto, toCustomRequestDto } from './custom-request.mapper.ts'
 import type { CustomRequestRepository } from './custom-request.repository.ts'
 import type {

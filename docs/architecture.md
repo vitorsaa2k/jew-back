@@ -4,7 +4,7 @@
 
 Backend for a single-shop jewelry e-commerce and production management platform. The application is a modular monolith built with Node.js, TypeScript, Hono, PostgreSQL and Prisma.
 
-Current status: Phase 5 (orders and payments). Authentication, catalog, pricing, customers, custom requests, quotations, orders, and mock payment processing are implemented. Production tracking and notifications are not.
+Current status: Phase 6 (production). Authentication, catalog, pricing, customers, custom requests, quotations, orders, mock payment processing and production tracking are implemented. Notifications are not.
 
 ## Stack
 
@@ -38,6 +38,7 @@ src/
 │   ├── quotations/     # custom quotation lifecycle
 │   ├── orders/         # order lifecycle, snapshots and history
 │   ├── payments/       # payment records, webhook and manual confirmation
+│   ├── production/     # production tasks, assignment, history and attachments
 │   └── health/
 ├── integrations/
 │   └── payments/       # provider contract, mock provider and factory
@@ -58,7 +59,7 @@ src/
 └── server.ts           # process entry point
 ```
 
-Planned domains: `production`, `notifications`, `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
+Planned domains: `notifications`, `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
 
 ## Layering rules
 
@@ -66,7 +67,7 @@ Planned domains: `production`, `notifications`, `settings`. Integrations belong 
 - Business logic lives in services inside each module.
 - Repositories isolate query logic. Each repository has a Prisma implementation and an in-memory test implementation.
 - `container.ts` constructs repositories and services; `app.ts` receives dependencies through its factory argument.
-- Shared infrastructure is generic. Domain code does not import from another domain's internals, except the catalog service which composes pricing services.
+- Shared infrastructure is generic. Domain code does not import from another domain's internals, except the catalog service which composes pricing services, and order/payment orchestration which calls the production task generator interface.
 - No microservices. No multi-tenancy. No tenant identifiers.
 
 ## Request lifecycle

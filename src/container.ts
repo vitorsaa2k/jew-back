@@ -42,6 +42,9 @@ import type { OrderService } from './modules/orders/order.service.ts'
 import { createPaymentRepository } from './modules/payments/payment.repository.prisma.ts'
 import { createPaymentService } from './modules/payments/payment.service.ts'
 import type { PaymentService } from './modules/payments/payment.service.ts'
+import { createProductionTaskRepository } from './modules/production/production-task.repository.prisma.ts'
+import { createProductionTaskService } from './modules/production/production-task.service.ts'
+import type { ProductionTaskService } from './modules/production/production-task.service.ts'
 import { createPaymentProvider } from './integrations/payments/payment-provider.factory.ts'
 
 export interface AppDependencies {
@@ -60,6 +63,7 @@ export interface AppDependencies {
   quotationService: QuotationService
   orderService: OrderService
   paymentService: PaymentService
+  productionTaskService: ProductionTaskService
 }
 
 export function createAppDependencies(): AppDependencies {
@@ -76,13 +80,21 @@ export function createAppDependencies(): AppDependencies {
   const quotations = createQuotationRepository(prisma)
   const orders = createOrderRepository(prisma)
   const payments = createPaymentRepository(prisma)
+  const productionTasks = createProductionTaskRepository(prisma)
   const storage = createLocalStorageAdapter({ directory: env.STORAGE_LOCAL_DIR })
   const pricingService = createPricingService({ rates, rules })
   const customerService = createCustomerService({ customers: customerRepository, users })
+  const productionTaskService = createProductionTaskService({
+    tasks: productionTasks,
+    orders,
+    users,
+    storage,
+  })
   const paymentService = createPaymentService({
     payments,
     orders,
     provider: createPaymentProvider(env),
+    production: productionTaskService,
   })
   const orderService = createOrderService({
     orders,
@@ -91,6 +103,7 @@ export function createAppDependencies(): AppDependencies {
     quotations,
     pricing: pricingService,
     paymentService,
+    production: productionTaskService,
   })
 
   return {
@@ -130,5 +143,6 @@ export function createAppDependencies(): AppDependencies {
     }),
     orderService,
     paymentService,
+    productionTaskService,
   }
 }

@@ -195,3 +195,13 @@ Status: accepted (Phase 5)
 Status: accepted (Phase 5)
 
 Customer order responses expose only order state, safe line data, delivery, payment instructions and timestamps. Manager responses add customer identity, quotation linkage, full pricing snapshots, all payment attempts with provider metadata, and full status history. Separation prevents internal costs, margins, rate/rule metadata and provider internals from leaking through customer endpoints by accident.
+
+## ADR-031: One production task per order item
+
+Status: accepted (Phase 6)
+
+Confirmed orders generate exactly one `ProductionTask` per `OrderItem`, enforced by a unique `orderItemId`. The generator copies material, purity, estimated weight, customization notes and instructions at generation time; pricing and payment data are not copied. Generation is idempotent and runs after payment webhooks, manual payment confirmation and manager order confirmation. Duplicate webhook handling calls the generator again, so a task-generation failure after the payment commit can self-heal on provider retry.
+
+`CONFIRMED -> IN_PRODUCTION` follows the first started task. `IN_PRODUCTION -> READY` follows the last completed task, and the manager order-status endpoint enforces the same rule. Production never sets `DELIVERED`. The order service receives only a small `ProductionTaskGenerator` interface, avoiding a circular service dependency.
+
+Production history is an append-only activity log separate from order status history. Order progress writes use the `PRODUCTION` event source. Customer-facing task DTOs omit all financial fields to prevent internal cost leakage.

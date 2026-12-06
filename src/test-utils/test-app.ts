@@ -17,6 +17,7 @@ import { createCustomRequestService } from '../modules/custom-requests/custom-re
 import { createQuotationService } from '../modules/quotations/quotation.service.ts'
 import { createOrderService } from '../modules/orders/order.service.ts'
 import { createPaymentService } from '../modules/payments/payment.service.ts'
+import { createProductionTaskService } from '../modules/production/production-task.service.ts'
 import { createMockPaymentProvider } from '../integrations/payments/mock-payment.provider.ts'
 import {
   InMemoryCategoryRepository,
@@ -36,6 +37,7 @@ import {
   InMemoryOrderRepository,
   InMemoryPaymentRepository,
 } from './phase5-fakes.ts'
+import { InMemoryProductionTaskRepository } from './phase6-fakes.ts'
 
 export const TEST_SESSION_SECRET = 'test-session-secret-with-at-least-32-characters'
 export const TEST_PAYMENT_WEBHOOK_SECRET = 'test-payment-webhook-secret-123456'
@@ -55,6 +57,7 @@ export function createTestContext() {
   const payments = new InMemoryPaymentRepository()
   orders.bindPayments(payments)
   payments.bindOrders(orders)
+  const productionTasks = new InMemoryProductionTaskRepository(orders, users)
   const storage = new InMemoryStorageAdapter()
   const sessionService = createSessionService({
     sessions,
@@ -94,10 +97,17 @@ export function createTestContext() {
     customerService,
     materials,
   })
+  const productionTaskService = createProductionTaskService({
+    tasks: productionTasks,
+    orders,
+    users,
+    storage,
+  })
   const paymentService = createPaymentService({
     payments,
     orders,
     provider: createMockPaymentProvider({ secret: TEST_PAYMENT_WEBHOOK_SECRET }),
+    production: productionTaskService,
   })
   const orderService = createOrderService({
     orders,
@@ -106,6 +116,7 @@ export function createTestContext() {
     quotations,
     pricing: pricingService,
     paymentService,
+    production: productionTaskService,
   })
   const app = createApp({
     authService,
@@ -123,6 +134,7 @@ export function createTestContext() {
     quotationService,
     orderService,
     paymentService,
+    productionTaskService,
   })
 
   return {
@@ -139,6 +151,7 @@ export function createTestContext() {
     quotations,
     orders,
     payments,
+    productionTasks,
     storage,
     sessionService,
     authService,
@@ -154,6 +167,7 @@ export function createTestContext() {
     quotationService,
     orderService,
     paymentService,
+    productionTaskService,
   }
 }
 

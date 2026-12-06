@@ -18,6 +18,7 @@ import type {
   OrderRecord,
 } from '../orders/order.types.ts'
 import type { OrderRepository } from '../orders/order.repository.ts'
+import type { ProductionTaskGenerator } from '../production/production-task.types.ts'
 import { assertPaymentTransition } from '../orders/order-transitions.ts'
 import { toAdminOrderDto } from '../orders/order.mapper.ts'
 import { toAdminOrderPaymentDto } from './payment.mapper.ts'
@@ -62,6 +63,7 @@ export interface PaymentServiceDeps {
   payments: PaymentRepository
   orders: OrderRepository
   provider: PaymentProvider
+  production: ProductionTaskGenerator
   now?: () => Date
 }
 
@@ -100,6 +102,7 @@ export function createPaymentService({
   payments,
   orders,
   provider,
+  production,
   now = () => new Date(),
 }: PaymentServiceDeps): PaymentService {
   async function applyVerifiedEvent(
@@ -204,6 +207,8 @@ export function createPaymentService({
       }
 
       if (await payments.hasProcessedEvent(verified.providerEventId)) {
+        await production.ensureTasksForOrder(payment.orderId)
+
         return {
           processed: false,
           duplicate: true,
@@ -212,6 +217,8 @@ export function createPaymentService({
       }
 
       const result = await applyVerifiedEvent(verified, payment)
+
+      await production.ensureTasksForOrder(result.orderId)
 
       return {
         processed: !result.duplicate,
@@ -242,8 +249,10 @@ export function createPaymentService({
       }
 
       if (payment.status === 'PAID') {
+        await production.ensureTasksForOrder(order.id)
+
         return {
-          order: toAdminOrderDto(order),
+          order: toAdminOrderDto((await orders.findById(order.id)) ?? order),
           payment: toAdminOrderPaymentDto(payment),
         }
       }
@@ -270,6 +279,8 @@ export function createPaymentService({
         reason: input.reason ?? null,
         occurredAt: timestamp,
       })
+
+      await production.ensureTasksForOrder(order.id)
 
       const refreshedOrder = await orders.findById(order.id)
       const refreshedPayment = await payments.findById(payment.id)

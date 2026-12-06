@@ -66,6 +66,10 @@ Internal error messages are replaced with `Internal server error` when `NODE_ENV
 | `orders:create-own` | CUSTOMER | Direct catalog checkout |
 | `orders:read-own` | CUSTOMER | Read own orders |
 | `orders:manage` | OWNER, MANAGER | Dashboard order access, status updates and manual payment confirmation |
+| `production-tasks:read-assigned` | EMPLOYEE | Read and list own assigned production tasks |
+| `production-tasks:update-assigned` | EMPLOYEE | Change status and upload attachments on own assigned tasks |
+| `production-notes:create-assigned` | EMPLOYEE | Add notes and problem reports to own assigned tasks |
+| `production:manage` | OWNER, MANAGER | Full production task management, assignment and quality completion |
 
 Public reads require no authentication. Optional authentication grants staff-only read options when the session is valid.
 
@@ -786,6 +790,85 @@ REFUNDED -> terminal
 ```
 
 Same-status updates are treated as idempotent.
+
+## Production
+
+Confirmed orders generate one production task per order item. Generation is idempotent and runs after payment webhooks, manual payment confirmation and manual order confirmation. `CONFIRMED` and `IN_PRODUCTION` orders may be repaired by the same generator.
+
+Task statuses:
+
+```text
+WAITING -> ASSIGNED (via assignment)
+ASSIGNED -> IN_PROGRESS | BLOCKED
+IN_PROGRESS -> QUALITY_CHECK | BLOCKED
+QUALITY_CHECK -> COMPLETED | IN_PROGRESS | BLOCKED
+BLOCKED -> IN_PROGRESS
+COMPLETED -> terminal
+```
+
+Employees may start, block, resume and submit assigned tasks for quality check. Only managers and owners may assign, reassign, edit task details or complete quality check. The first `IN_PROGRESS` task moves a `CONFIRMED` order to `IN_PRODUCTION`. When every task is `COMPLETED`, an `IN_PRODUCTION` order moves to `READY`. Order `READY` also requires completed tasks through the manager order-status endpoint. Production never marks an order `DELIVERED`.
+
+Task responses never include prices, payment data, costs, margins or pricing snapshots.
+
+### `GET /production/tasks`
+
+Requires `production:manage`. Query: `page`, `pageSize`, `status`, `priority`, `assignedToUserId`, `orderId`, `search`, `dueFrom`, `dueTo`. Returns tasks ordered by due date then creation time.
+
+### `GET /production/tasks/:id`
+
+Requires `production:manage`, or an assigned employee with `production-tasks:read-assigned`. Other employees receive `404`.
+
+### `POST /production/tasks/:id/assign`
+
+Requires `production:manage`. Body: `{ "employeeId": "uuid" }`. The target user must be an active `EMPLOYEE`. A `WAITING` task becomes `ASSIGNED`; other open statuses keep their status. Assignment and reassignment are recorded in history.
+
+### `PATCH /production/tasks/:id`
+
+Requires `production:manage`. Body accepts one or more of:
+
+```json
+{
+  "priority": "HIGH",
+  "dueDate": "2026-12-10T12:00:00.000Z",
+  "productionInstructions": "Polish twice"
+}
+```
+
+`dueDate` and `productionInstructions` accept `null`. Each changed field appends a history activity. Completed tasks cannot be edited.
+
+### `PATCH /production/tasks/:id/status`
+
+Requires `production:manage`, or an assigned employee with `production-tasks:update-assigned`. Body: `{ "status": "...", "note": "..." }`. The note is optional; without it the transition is described from and to statuses. Invalid transitions return `409`; employee-forbidden manager transitions return `403`. Tasks on cancelled or delivered orders cannot change.
+
+### `POST /production/tasks/:id/activities`
+
+Requires `production:manage`, or an assigned employee with `production-notes:create-assigned`. Body:
+
+```json
+{ "type": "NOTE", "description": "Stone setting started" }
+```
+
+`type` is `NOTE` or `PROBLEM`; they are stored as `NOTE_ADDED` and `PROBLEM_REPORTED`.
+
+### `GET /production/tasks/:id/history`
+
+Requires task read access. Query: `page`, `pageSize` (default `100`). Returns append-only activities in creation order.
+
+### `POST /production/tasks/:id/attachments`
+
+Requires task update access. Multipart field `file`. JPEG, PNG and WebP only, at most 10 attachments per task and `STORAGE_MAX_FILE_BYTES` per file. Completed tasks and closed orders reject uploads.
+
+### `GET /production/tasks/:id/attachments/:attachmentId`
+
+Requires task read access. Streams the image with its stored content type.
+
+### `GET /employee/tasks`
+
+Requires `production-tasks:read-assigned`. Query: `page`, `pageSize`, `status`, `priority`. Returns only tasks assigned to the signed-in employee.
+
+### `GET /employee/tasks/:id`
+
+Requires `production-tasks:read-assigned`. Returns only an assigned task; any other employee receives `404`.
 
 ## Conventions
 

@@ -77,6 +77,36 @@ enum OrderEventSource {
   MANAGER
   PAYMENT_WEBHOOK
   PAYMENT_MANUAL
+  PRODUCTION
+}
+
+enum ProductionTaskStatus {
+  WAITING
+  ASSIGNED
+  IN_PROGRESS
+  QUALITY_CHECK
+  COMPLETED
+  BLOCKED
+}
+
+enum ProductionPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ProductionActivityType {
+  TASK_CREATED
+  ASSIGNED
+  REASSIGNED
+  STATUS_CHANGED
+  NOTE_ADDED
+  PROBLEM_REPORTED
+  ATTACHMENT_ADDED
+  PRIORITY_CHANGED
+  DUE_DATE_CHANGED
+  INSTRUCTIONS_UPDATED
 }
 
 enum PricingSnapshotSource {
@@ -95,16 +125,18 @@ enum PaymentEventType {
 }
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  name         String
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  role         Role      @default(CUSTOMER)
-  isActive     Boolean   @default(true) @map("is_active")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
-  sessions     Session[]
-  customer     Customer?
+  id                      String               @id @default(uuid()) @db.Uuid
+  name                    String
+  email                   String               @unique
+  passwordHash            String               @map("password_hash")
+  role                    Role                 @default(CUSTOMER)
+  isActive                Boolean              @default(true) @map("is_active")
+  createdAt               DateTime             @default(now()) @map("created_at")
+  updatedAt               DateTime             @updatedAt @map("updated_at")
+  sessions                Session[]
+  customer                Customer?
+  productionTasksAssigned ProductionTask[]     @relation("ProductionTaskAssignee")
+  productionActivities    ProductionActivity[] @relation("ProductionActivityActor")
 
   @@index([role])
   @@index([isActive])
@@ -392,31 +424,31 @@ model Quotation {
 }
 
 model Order {
-  id          String        @id @default(uuid()) @db.Uuid
-  orderNumber String        @unique @map("order_number")
-  customerId  String        @map("customer_id") @db.Uuid
-  customer    Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  quotationId String?       @unique @map("quotation_id") @db.Uuid
-  quotation   Quotation?    @relation(fields: [quotationId], references: [id], onDelete: SetNull)
-  status      OrderStatus   @default(PENDING_PAYMENT)
-  paymentStatus PaymentStatus @default(PENDING) @map("payment_status")
-  currency    String        @db.VarChar(3)
-  subtotal    Decimal       @db.Decimal(18, 4)
-  total       Decimal       @db.Decimal(18, 4)
-  deliveryMethod  DeliveryMethod @map("delivery_method")
-  deliveryRecipient String?  @map("delivery_recipient")
-  deliveryPhone   String?    @map("delivery_phone")
-  deliveryStreet  String?    @map("delivery_street")
-  deliveryNumber  String?    @map("delivery_number")
-  deliveryComplement String? @map("delivery_complement")
-  deliveryNeighborhood String? @map("delivery_neighborhood")
-  deliveryCity   String?     @map("delivery_city")
-  deliveryState  String?     @map("delivery_state")
-  deliveryPostalCode String? @map("delivery_postal_code")
-  deliveryCountry String?    @map("delivery_country")
-  notes       String?
-  createdAt   DateTime      @default(now()) @map("created_at")
-  updatedAt   DateTime      @updatedAt @map("updated_at")
+  id                   String         @id @default(uuid()) @db.Uuid
+  orderNumber          String         @unique @map("order_number")
+  customerId           String         @map("customer_id") @db.Uuid
+  customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  quotationId          String?        @unique @map("quotation_id") @db.Uuid
+  quotation            Quotation?     @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  status               OrderStatus    @default(PENDING_PAYMENT)
+  paymentStatus        PaymentStatus  @default(PENDING) @map("payment_status")
+  currency             String         @db.VarChar(3)
+  subtotal             Decimal        @db.Decimal(18, 4)
+  total                Decimal        @db.Decimal(18, 4)
+  deliveryMethod       DeliveryMethod @map("delivery_method")
+  deliveryRecipient    String?        @map("delivery_recipient")
+  deliveryPhone        String?        @map("delivery_phone")
+  deliveryStreet       String?        @map("delivery_street")
+  deliveryNumber       String?        @map("delivery_number")
+  deliveryComplement   String?        @map("delivery_complement")
+  deliveryNeighborhood String?        @map("delivery_neighborhood")
+  deliveryCity         String?        @map("delivery_city")
+  deliveryState        String?        @map("delivery_state")
+  deliveryPostalCode   String?        @map("delivery_postal_code")
+  deliveryCountry      String?        @map("delivery_country")
+  notes                String?
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
 
   items         OrderItem[]
   payments      Payment[]
@@ -444,8 +476,9 @@ model OrderItem {
   currency    String          @db.VarChar(3)
   createdAt   DateTime        @default(now()) @map("created_at")
 
-  customization OrderCustomization?
-  snapshot      PricingSnapshot?
+  customization  OrderCustomization?
+  snapshot       PricingSnapshot?
+  productionTask ProductionTask?
 
   @@index([orderId])
   @@index([productId])
@@ -453,56 +486,56 @@ model OrderItem {
 }
 
 model OrderCustomization {
-  id                    String              @id @default(uuid()) @db.Uuid
-  orderItemId           String              @unique @map("order_item_id") @db.Uuid
-  orderItem             OrderItem           @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
-  customRequestId       String?             @map("custom_request_id") @db.Uuid
-  customRequest         CustomOrderRequest? @relation(fields: [customRequestId], references: [id], onDelete: SetNull)
-  jewelryType           String?             @map("jewelry_type")
-  description           String?
-  size                  String?
-  customizationRequirements String?         @map("customization_requirements")
-  notes                 String?
-  createdAt             DateTime            @default(now()) @map("created_at")
+  id                        String              @id @default(uuid()) @db.Uuid
+  orderItemId               String              @unique @map("order_item_id") @db.Uuid
+  orderItem                 OrderItem           @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  customRequestId           String?             @map("custom_request_id") @db.Uuid
+  customRequest             CustomOrderRequest? @relation(fields: [customRequestId], references: [id], onDelete: SetNull)
+  jewelryType               String?             @map("jewelry_type")
+  description               String?
+  size                      String?
+  customizationRequirements String?             @map("customization_requirements")
+  notes                     String?
+  createdAt                 DateTime            @default(now()) @map("created_at")
 
   @@index([customRequestId])
   @@map("order_customizations")
 }
 
 model PricingSnapshot {
-  id                    String                @id @default(uuid()) @db.Uuid
-  orderItemId           String                @unique @map("order_item_id") @db.Uuid
-  orderItem             OrderItem             @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
-  source                PricingSnapshotSource
-  quantity              Int
-  currency              String                @db.VarChar(3)
-  materialId            String?               @map("material_id") @db.Uuid
-  materialCode          String?               @map("material_code")
-  materialName          String?               @map("material_name")
-  purityId              String?               @map("purity_id") @db.Uuid
-  purityCode            String?               @map("purity_code")
-  purityName            String?               @map("purity_name")
-  purityFactor          Decimal?              @map("purity_factor") @db.Decimal(6, 4)
-  weightGrams           Decimal?              @map("weight_grams") @db.Decimal(10, 4)
-  referencePricePerGram Decimal?              @map("reference_price_per_gram") @db.Decimal(18, 4)
-  referenceRateId       String?               @map("reference_rate_id") @db.Uuid
-  referenceRateRecordedAt DateTime?           @map("reference_rate_recorded_at")
-  materialCost          Decimal               @default(0) @map("material_cost") @db.Decimal(18, 4)
-  laborCost             Decimal               @default(0) @map("labor_cost") @db.Decimal(18, 4)
-  additionalCosts       Decimal               @default(0) @map("additional_costs") @db.Decimal(18, 4)
-  discount              Decimal               @default(0) @db.Decimal(18, 4)
-  materialLossAllowance Decimal?              @map("material_loss_allowance") @db.Decimal(6, 4)
-  marginPercentage      Decimal?              @map("margin_percentage") @db.Decimal(7, 4)
-  manualAdjustment      Decimal               @default(0) @map("manual_adjustment") @db.Decimal(18, 4)
-  baseCost              Decimal?              @map("base_cost") @db.Decimal(18, 4)
-  unroundedUnitPrice    Decimal?              @map("unrounded_unit_price") @db.Decimal(18, 4)
-  unitPrice             Decimal               @map("unit_price") @db.Decimal(18, 4)
-  totalPrice            Decimal               @map("total_price") @db.Decimal(18, 4)
-  finalPrice            Decimal               @map("final_price") @db.Decimal(18, 4)
-  pricingRuleId         String?               @map("pricing_rule_id") @db.Uuid
-  pricingRuleName       String?               @map("pricing_rule_name")
-  pricingRuleVersion    Int?                  @map("pricing_rule_version")
-  createdAt             DateTime              @default(now()) @map("created_at")
+  id                      String                @id @default(uuid()) @db.Uuid
+  orderItemId             String                @unique @map("order_item_id") @db.Uuid
+  orderItem               OrderItem             @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  source                  PricingSnapshotSource
+  quantity                Int
+  currency                String                @db.VarChar(3)
+  materialId              String?               @map("material_id") @db.Uuid
+  materialCode            String?               @map("material_code")
+  materialName            String?               @map("material_name")
+  purityId                String?               @map("purity_id") @db.Uuid
+  purityCode              String?               @map("purity_code")
+  purityName              String?               @map("purity_name")
+  purityFactor            Decimal?              @map("purity_factor") @db.Decimal(6, 4)
+  weightGrams             Decimal?              @map("weight_grams") @db.Decimal(10, 4)
+  referencePricePerGram   Decimal?              @map("reference_price_per_gram") @db.Decimal(18, 4)
+  referenceRateId         String?               @map("reference_rate_id") @db.Uuid
+  referenceRateRecordedAt DateTime?             @map("reference_rate_recorded_at")
+  materialCost            Decimal               @default(0) @map("material_cost") @db.Decimal(18, 4)
+  laborCost               Decimal               @default(0) @map("labor_cost") @db.Decimal(18, 4)
+  additionalCosts         Decimal               @default(0) @map("additional_costs") @db.Decimal(18, 4)
+  discount                Decimal               @default(0) @db.Decimal(18, 4)
+  materialLossAllowance   Decimal?              @map("material_loss_allowance") @db.Decimal(6, 4)
+  marginPercentage        Decimal?              @map("margin_percentage") @db.Decimal(7, 4)
+  manualAdjustment        Decimal               @default(0) @map("manual_adjustment") @db.Decimal(18, 4)
+  baseCost                Decimal?              @map("base_cost") @db.Decimal(18, 4)
+  unroundedUnitPrice      Decimal?              @map("unrounded_unit_price") @db.Decimal(18, 4)
+  unitPrice               Decimal               @map("unit_price") @db.Decimal(18, 4)
+  totalPrice              Decimal               @map("total_price") @db.Decimal(18, 4)
+  finalPrice              Decimal               @map("final_price") @db.Decimal(18, 4)
+  pricingRuleId           String?               @map("pricing_rule_id") @db.Uuid
+  pricingRuleName         String?               @map("pricing_rule_name")
+  pricingRuleVersion      Int?                  @map("pricing_rule_version")
+  createdAt               DateTime              @default(now()) @map("created_at")
 
   @@index([materialId])
   @@index([purityId])
@@ -511,22 +544,22 @@ model PricingSnapshot {
 }
 
 model Payment {
-  id                String          @id @default(uuid()) @db.Uuid
-  orderId           String          @map("order_id") @db.Uuid
-  order             Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id                String        @id @default(uuid()) @db.Uuid
+  orderId           String        @map("order_id") @db.Uuid
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
   method            PaymentMethod
-  status            PaymentStatus   @default(PENDING)
-  amount            Decimal         @db.Decimal(18, 4)
-  currency          String          @db.VarChar(3)
+  status            PaymentStatus @default(PENDING)
+  amount            Decimal       @db.Decimal(18, 4)
+  currency          String        @db.VarChar(3)
   provider          String
-  providerPaymentId String?         @map("provider_payment_id")
+  providerPaymentId String?       @map("provider_payment_id")
   instructions      Json?
   metadata          Json?
-  paidAt            DateTime?       @map("paid_at")
-  failedAt          DateTime?       @map("failed_at")
-  refundedAt        DateTime?       @map("refunded_at")
-  createdAt         DateTime        @default(now()) @map("created_at")
-  updatedAt         DateTime        @updatedAt @map("updated_at")
+  paidAt            DateTime?     @map("paid_at")
+  failedAt          DateTime?     @map("failed_at")
+  refundedAt        DateTime?     @map("refunded_at")
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
 
   events PaymentEvent[]
 
@@ -550,18 +583,78 @@ model PaymentEvent {
 }
 
 model OrderStatusHistory {
-  id                 String         @id @default(uuid()) @db.Uuid
-  orderId            String         @map("order_id") @db.Uuid
-  order              Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  fromStatus         OrderStatus?   @map("from_status")
-  toStatus           OrderStatus?   @map("to_status")
-  fromPaymentStatus  PaymentStatus? @map("from_payment_status")
-  toPaymentStatus    PaymentStatus? @map("to_payment_status")
-  source             OrderEventSource
-  actorUserId        String?        @map("actor_user_id") @db.Uuid
-  reason             String?
-  createdAt          DateTime       @default(now()) @map("created_at")
+  id                String           @id @default(uuid()) @db.Uuid
+  orderId           String           @map("order_id") @db.Uuid
+  order             Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus        OrderStatus?     @map("from_status")
+  toStatus          OrderStatus?     @map("to_status")
+  fromPaymentStatus PaymentStatus?   @map("from_payment_status")
+  toPaymentStatus   PaymentStatus?   @map("to_payment_status")
+  source            OrderEventSource
+  actorUserId       String?          @map("actor_user_id") @db.Uuid
+  reason            String?
+  createdAt         DateTime         @default(now()) @map("created_at")
 
   @@index([orderId, createdAt])
   @@map("order_status_history")
+}
+
+model ProductionTask {
+  id                     String               @id @default(uuid()) @db.Uuid
+  orderItemId            String               @unique @map("order_item_id") @db.Uuid
+  orderItem              OrderItem            @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  status                 ProductionTaskStatus @default(WAITING)
+  priority               ProductionPriority   @default(NORMAL)
+  assignedToUserId       String?              @map("assigned_to_user_id") @db.Uuid
+  assignedTo             User?                @relation("ProductionTaskAssignee", fields: [assignedToUserId], references: [id], onDelete: SetNull)
+  assignedAt             DateTime?            @map("assigned_at")
+  dueDate                DateTime?            @map("due_date")
+  productionInstructions String?              @map("production_instructions")
+  estimatedWeightGrams   Decimal?             @map("estimated_weight_grams") @db.Decimal(10, 4)
+  materialCode           String?              @map("material_code")
+  materialName           String?              @map("material_name")
+  purityCode             String?              @map("purity_code")
+  purityName             String?              @map("purity_name")
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+
+  activities  ProductionActivity[]
+  attachments ProductionAttachment[]
+
+  @@index([status, dueDate])
+  @@index([assignedToUserId, status])
+  @@index([priority])
+  @@index([createdAt])
+  @@map("production_tasks")
+}
+
+model ProductionActivity {
+  id          String                 @id @default(uuid()) @db.Uuid
+  taskId      String                 @map("task_id") @db.Uuid
+  task        ProductionTask         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actorUserId String?                @map("actor_user_id") @db.Uuid
+  actor       User?                  @relation("ProductionActivityActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  type        ProductionActivityType
+  fromStatus  ProductionTaskStatus?  @map("from_status")
+  toStatus    ProductionTaskStatus?  @map("to_status")
+  description String?
+  createdAt   DateTime               @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@index([actorUserId])
+  @@map("production_activities")
+}
+
+model ProductionAttachment {
+  id           String         @id @default(uuid()) @db.Uuid
+  taskId       String         @map("task_id") @db.Uuid
+  task         ProductionTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  storageKey   String         @unique @map("storage_key")
+  originalName String         @map("original_name")
+  mimeType     String         @map("mime_type")
+  sizeBytes    Int            @map("size_bytes")
+  createdAt    DateTime       @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@map("production_attachments")
 }

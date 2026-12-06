@@ -16,6 +16,7 @@ import type { ProductRepository } from '../catalog/product.repository.ts'
 import type { QuotationRepository } from '../quotations/quotation.repository.ts'
 import type { PaymentService } from '../payments/payment.service.ts'
 import type { PricingService } from '../pricing/pricing.service.ts'
+import type { ProductionTaskGenerator } from '../production/production-task.types.ts'
 import { assertOrderTransition } from './order-transitions.ts'
 import { toAdminOrderDto, toOrderDto } from './order.mapper.ts'
 import type { OrderRepository } from './order.repository.ts'
@@ -60,6 +61,7 @@ export interface OrderServiceDeps {
   quotations: QuotationRepository
   pricing: PricingService
   paymentService: PaymentService
+  production: ProductionTaskGenerator
   now?: () => Date
 }
 
@@ -144,6 +146,7 @@ export function createOrderService({
   quotations,
   pricing,
   paymentService,
+  production,
   now = () => new Date(),
 }: OrderServiceDeps): OrderService {
   async function persistWithOrderNumber(
@@ -542,6 +545,10 @@ export function createOrderService({
 
       assertOrderTransition(order.status, input.status as OrderStatus)
 
+      if (input.status === 'READY') {
+        await production.assertOrderReady(id)
+      }
+
       if (input.status === 'CONFIRMED' && order.paymentStatus !== 'PAID') {
         const latestPayment = order.payments.at(-1)
 
@@ -556,6 +563,12 @@ export function createOrderService({
         actorUserId: actor.id,
         reason: input.reason ?? null,
       })
+
+      if (updated.status === 'CONFIRMED' || updated.status === 'IN_PRODUCTION') {
+        await production.ensureTasksForOrder(id)
+
+        return toAdminOrderDto((await orders.findById(id)) ?? updated)
+      }
 
       return toAdminOrderDto(updated)
     },

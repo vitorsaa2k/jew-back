@@ -431,3 +431,89 @@ npm run dev
 - Add notification events for order confirmation, payment and status changes.
 - Add shipment tracking, delivery completion and cancellation policies.
 - Add durable background processing for provider calls and webhook side effects.
+
+## Phase 6 - Production management
+
+Status: complete (2026-12-05)
+
+### Completed
+
+- Added `ProductionTask`, `ProductionActivity` and `ProductionAttachment` models plus task status, priority and activity enums.
+- Added migrations `20261205005352_phase6_production` and `20261205010000_phase6_production_constraints`.
+- Confirmed orders generate one idempotent production task per order item from copied material, purity, weight and instruction data.
+- Webhook, manual payment confirmation and manager order confirmation all run the task generator; duplicate webhooks repair missing tasks.
+- Implemented manager assignment/reassignment, priority, due date, instructions, status transitions and quality completion.
+- Implemented employee task list/detail, status updates, notes, problem reports and image attachments scoped to assigned tasks.
+- Implemented append-only production history and task attachments with the shared local storage adapter.
+- Added order progress integration: first started task sets `IN_PRODUCTION`; all completed tasks set `READY`; manual `READY` requires complete tasks.
+- Production DTOs omit prices, payment data, costs, margins and pricing snapshots.
+- Added in-memory production repository, route tests and a PostgreSQL integration test.
+- Updated API contract, architecture, decisions and README.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Confirmation creates one task per item | Met | Route and integration tests assert one task and copied 20g estimated weight for quantity 2. |
+| Generation is idempotent and self-healing | Met | Duplicate webhook test repairs deleted tasks and keeps one task. |
+| Employees see only assigned tasks | Met | Employee list and detail return `404` for another employee's task. |
+| Employees follow limited transitions | Met | Employee start and QC submission succeed; employee QC completion returns `403`. |
+| Managers control assignment and completion | Met | Assignment, detail edits and quality completion route tests. |
+| Order progress follows production | Met | First start moves order to `IN_PRODUCTION`; last completion moves it to `READY`. |
+| Manual READY is guarded | Met | Incomplete tasks return `409` on manager order status. |
+| History and attachments are restricted | Met | History contains generation, assignment, edits and notes; upload/download works; non-images return `400`. |
+| Cancelled orders are closed to production | Met | Task transition after cancellation returns `409`. |
+| No financial leakage | Met | Task response test rejects price, snapshot and cost fields. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:generate` | Client generated |
+| `npm run prisma:migrate:deploy` | 8 migrations applied to development and `jew_test` databases |
+| `npm run typecheck` | Passed |
+| `npm test` | 30 files, 225 tests passed |
+| `npm run test:integration` | 4 files, 13 tests passed against PostgreSQL |
+| `npm run build` | Passed |
+
+### Current endpoints
+
+- Phase 1-5 endpoints remain.
+- `GET /api/v1/production/tasks`
+- `GET /api/v1/production/tasks/:id`
+- `POST /api/v1/production/tasks/:id/assign`
+- `PATCH /api/v1/production/tasks/:id`
+- `PATCH /api/v1/production/tasks/:id/status`
+- `POST /api/v1/production/tasks/:id/activities`
+- `GET /api/v1/production/tasks/:id/history`
+- `POST /api/v1/production/tasks/:id/attachments`
+- `GET /api/v1/production/tasks/:id/attachments/:attachmentId`
+- `GET /api/v1/employee/tasks`
+- `GET /api/v1/employee/tasks/:id`
+
+### Known limitations
+
+- No production scheduling, capacity, workstation or workload balancing.
+- No notifications for assignment or status changes.
+- No attachment deletion or replacement; attachments are append-only.
+- No due-date reminders or overdue automation.
+- No manager-facing employee workload summary endpoint.
+- Production status changes and order progress are not one database transaction.
+
+### Commands
+
+```bash
+docker compose up -d db
+npm run prisma:migrate:deploy
+npm test
+npm run test:integration
+npm run build
+```
+
+### Next phase handoff
+
+- Add notification events for assignment, due dates, problems and order readiness.
+- Add workload and capacity views for production planning.
+- Add attachment lifecycle policies and optional object storage.
+- Add durable background processing for task generation side effects.

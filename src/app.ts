@@ -25,6 +25,10 @@ import {
   createPaymentDashboardRoutes,
   createPaymentWebhookRoutes,
 } from './modules/payments/payment.routes.ts'
+import {
+  createEmployeeTaskRoutes,
+  createProductionTaskRoutes,
+} from './modules/production/production-task.routes.ts'
 import { createAppDependencies } from './container.ts'
 import type { AppDependencies } from './container.ts'
 import { errorHandler } from './shared/errors/error-handler.ts'
@@ -156,6 +160,20 @@ export function createApp(dependencies: AppDependencies = createAppDependencies(
     '/dashboard/payments',
     createPaymentDashboardRoutes({
       paymentService: dependencies.paymentService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/production/tasks',
+    createProductionTaskRoutes({
+      productionTaskService: dependencies.productionTaskService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/employee/tasks',
+    createEmployeeTaskRoutes({
+      productionTaskService: dependencies.productionTaskService,
       sessionService: dependencies.sessionService,
     }),
   )
