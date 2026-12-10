@@ -11,6 +11,10 @@ import type { AuthenticatedUser } from '../../shared/types/hono.ts'
 import type { ProductionTaskStatus } from '../../generated/prisma/enums.ts'
 import type { OrderRepository } from '../orders/order.repository.ts'
 import type { UserRepository } from '../users/user.repository.ts'
+import {
+  noopNotificationPublisher,
+  type NotificationPublisher,
+} from '../notifications/notification.types.ts'
 import { toProductionActivityDto, toProductionTaskDto } from './production-task.mapper.ts'
 import type { ProductionTaskRepository } from './production-task.repository.ts'
 import { assertProductionTaskTransition } from './production-task-transitions.ts'
@@ -85,6 +89,7 @@ export interface ProductionTaskServiceDeps {
   orders: OrderRepository
   users: UserRepository
   storage: StorageAdapter
+  notificationPublisher?: NotificationPublisher
   now?: () => Date
 }
 
@@ -112,6 +117,7 @@ export function createProductionTaskService({
   orders,
   users,
   storage,
+  notificationPublisher = noopNotificationPublisher,
   now = () => new Date(),
 }: ProductionTaskServiceDeps): ProductionTaskService {
   async function loadAuthorized(
@@ -146,20 +152,23 @@ export function createProductionTaskService({
   async function syncOrderProgress(
     orderId: string,
     actor: AuthenticatedUser,
-  ): Promise<void> {
+  ): Promise<{ started: boolean; ready: boolean }> {
+    const unchanged = { started: false, ready: false }
     const order = await orders.findById(orderId)
 
     if (!order || (order.status !== 'CONFIRMED' && order.status !== 'IN_PRODUCTION')) {
-      return
+      return unchanged
     }
 
     const progress = await tasks.getProgressForOrder(orderId)
 
     if (progress.total === 0) {
-      return
+      return unchanged
     }
 
     if (progress.completed === progress.total) {
+      let started = false
+
       if (order.status === 'CONFIRMED') {
         await orders.updateStatus(orderId, {
           status: 'IN_PRODUCTION',
@@ -167,6 +176,7 @@ export function createProductionTaskService({
           actorUserId: actor.id,
           reason: 'Production started',
         })
+        started = true
       }
 
       await orders.updateStatus(orderId, {
@@ -176,7 +186,7 @@ export function createProductionTaskService({
         reason: 'All production tasks completed',
       })
 
-      return
+      return { started, ready: true }
     }
 
     if (order.status === 'CONFIRMED' && progress.started > 0) {
@@ -186,7 +196,11 @@ export function createProductionTaskService({
         actorUserId: actor.id,
         reason: 'Production started',
       })
+
+      return { started: true, ready: false }
     }
+
+    return unchanged
   }
 
   return {
@@ -300,6 +314,15 @@ export function createProductionTaskService({
         occurredAt: timestamp,
       })
 
+      await notificationPublisher.publish({
+        type: 'PRODUCTION_ASSIGNED',
+        taskId: updated.id,
+        employeeId: employee.id,
+        orderNumber: updated.orderItem.order.orderNumber,
+        itemName: updated.orderItem.variantName ?? updated.orderItem.productName,
+        assignedAt: updated.assignedAt ?? timestamp,
+      })
+
       return toProductionTaskDto(updated)
     },
 
@@ -393,7 +416,38 @@ export function createProductionTaskService({
         occurredAt: now(),
       })
 
-      await syncOrderProgress(task.orderItem.order.id, actor)
+      const progress = await syncOrderProgress(task.orderItem.order.id, actor)
+      const order = task.orderItem.order
+      const itemName = task.orderItem.variantName ?? task.orderItem.productName
+
+      if (nextStatus === 'COMPLETED') {
+        await notificationPublisher.publish({
+          type: 'PRODUCTION_COMPLETED',
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          customerId: order.customer.id,
+          taskId: task.id,
+          itemName,
+        })
+      }
+
+      if (progress.started) {
+        await notificationPublisher.publish({
+          type: 'PRODUCTION_STARTED',
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          customerId: order.customer.id,
+        })
+      }
+
+      if (progress.ready) {
+        await notificationPublisher.publish({
+          type: 'ORDER_READY',
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          customerId: order.customer.id,
+        })
+      }
 
       const refreshed = await tasks.findById(id)
 
@@ -416,6 +470,19 @@ export function createProductionTaskService({
         description: input.description,
         occurredAt: now(),
       })
+
+      if (activity.type === 'PROBLEM_REPORTED') {
+        await notificationPublisher.publish({
+          type: 'PRODUCTION_PROBLEM',
+          taskId: task.id,
+          activityId: activity.id,
+          orderId: task.orderItem.order.id,
+          orderNumber: task.orderItem.order.orderNumber,
+          customerId: task.orderItem.order.customer.id,
+          itemName: task.orderItem.variantName ?? task.orderItem.productName,
+          description: input.description,
+        })
+      }
 
       return toProductionActivityDto(activity)
     },

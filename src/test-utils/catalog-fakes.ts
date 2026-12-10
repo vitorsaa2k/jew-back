@@ -359,6 +359,21 @@ export class InMemoryMetalRateRepository implements MetalRateRepository {
       throw new Error(`Material ${data.materialId} not found`)
     }
 
+    const sourceRef = data.sourceRef ?? null
+
+    if (
+      sourceRef !== null &&
+      this.records.some(
+        (record) =>
+          record.materialId === data.materialId &&
+          record.currency === data.currency &&
+          record.source === data.source &&
+          record.sourceRef === sourceRef,
+      )
+    ) {
+      throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' })
+    }
+
     const rate: MetalRateRecord = {
       id: randomUUID(),
       materialId: data.materialId,
@@ -366,8 +381,9 @@ export class InMemoryMetalRateRepository implements MetalRateRepository {
       pricePerGram: new Decimal(data.pricePerGram),
       currency: data.currency,
       source: data.source,
+      sourceRef,
       recordedAt: data.recordedAt,
-      isManual: true,
+      isManual: data.isManual ?? true,
       createdAt: new Date(),
     }
 

@@ -44,5 +44,6 @@ export interface UserRepository {
   create(data: CreateUserData): Promise<UserRecord>
   update(id: string, data: UpdateUserData): Promise<UserRecord>
   findStaff(params: ListStaffParams): Promise<ListStaffResult>
+  findActiveByRoles(roles: Role[]): Promise<UserRecord[]>
   findFirstOwner(): Promise<UserRecord | null>
 }

@@ -517,3 +517,92 @@ npm run build
 - Add workload and capacity views for production planning.
 - Add attachment lifecycle policies and optional object storage.
 - Add durable background processing for task generation side effects.
+
+## Phase 7 - Notifications and background processing
+
+Status: complete (2026-12-06)
+
+### Completed
+
+- Added Redis 7 to Docker Compose on host port `6380` with `noeviction` and a named volume.
+- Added BullMQ queues, workers and schedulers with the `jew` prefix and explicit ioredis clients for native ESM.
+- Added notification, preference and delivery models plus migration `20261206120000_phase7_notifications`.
+- Persisted in-app notifications for new orders, confirmed payments, order status changes, production start/completion/readiness/assignment/problems, sent quotations and accepted quotations.
+- Routed staff, customer and employee events to the correct recipients with per-recipient deduplication.
+- Added authenticated inbox, unread count, mark-one, mark-all and per-type email/WhatsApp preference endpoints.
+- Added email mock/disabled providers and a disabled WhatsApp provider; unconfigured channels never send.
+- Added asynchronous email delivery with five retry attempts, deterministic job IDs and a recurring sweep for stale deliveries.
+- Added scheduled quotation expiry, metal rate sync and notification delivery sweep using `upsertJobScheduler`.
+- Added a metal price provider contract, fixed mock provider and disabled provider; mock rates are rejected in production.
+- Added manual `POST /api/v1/pricing/rates/sync` for managers and unique provider `sourceRef` handling.
+- Wired job startup after PostgreSQL connects and shutdown before Prisma disconnects; startup fails when Redis is unreachable and jobs are enabled.
+- Added in-memory notification and queue fakes, route tests, event-hook tests and a live PostgreSQL/Redis integration test.
+- Updated README, architecture, API contract, decisions and environment examples.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Redis and BullMQ run and are retryable | Met | Dedicated compose service; delivery jobs use five attempts and exponential backoff; live Redis integration test processes a delivery. |
+| Jobs are idempotent | Met | Unique dedupe keys, unique delivery pairs and deterministic `delivery-<id>` job IDs prevent duplicate rows and jobs. |
+| Required domain events notify the right audience | Met | Unit and route tests cover staff, customer and employee events across orders, payments, quotations and production. |
+| Duplicate events do not duplicate notifications | Met | Repeated payment event test keeps one notification, one delivery and one enqueue. |
+| Preferences control external channels | Met | Preference defaults and updates tested in service and route tests; disabled email creates no delivery. |
+| No WhatsApp sends without configuration | Met | WhatsApp provider is disabled and delivery rows become `SKIPPED` without `send`. |
+| Metal sync has history, duplicate protection and failure handling | Met | Append-only rates, unique source reference, duplicate/invalid/unmatched tests and `503` on provider failure. |
+| No invented production prices | Met | Mock provider is rejected in production; production requires a real adapter. |
+| Manual metal-price fallback remains available | Met | Existing manager rate endpoint continues to store `isManual=true`. |
+| Migration applies cleanly | Met | `20261206120000_phase7_notifications` applied to development and `jew_test` databases. |
+| API and jobs start together | Met | Built server connected to PostgreSQL and Redis, started workers and schedulers, and served a healthy response. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:generate` | Client generated |
+| `npm run prisma:migrate:deploy` | 9 migrations applied to development and `jew_test` databases |
+| `npm run typecheck` | Passed |
+| `npm test` | 35 files, 252 tests passed |
+| `npm run test:integration` | 5 files, 15 tests passed against PostgreSQL and live Redis |
+| `npm run build` | Passed |
+| Built server smoke test | Health `200`; logs show database, workers and schedulers started |
+
+### Current endpoints
+
+- Phase 1-6 endpoints remain.
+- `POST /api/v1/pricing/rates/sync`
+- `GET /api/v1/notifications`
+- `POST /api/v1/notifications/read-all`
+- `PATCH /api/v1/notifications/:id/read`
+- `GET /api/v1/notifications/preferences`
+- `PATCH /api/v1/notifications/preferences`
+
+### Known limitations
+
+- Email is a logging mock and WhatsApp is disabled; no real provider credentials or delivery webhook handling.
+- Mock metal prices are fixed and must be replaced by a real provider before production sync.
+- No push, SMS or digest delivery.
+- Final failed deliveries remain `FAILED` until inspected; there is no dead-letter queue or admin resend endpoint.
+- Notifications are persisted synchronously but external sends depend on Redis. With `JOBS_ENABLED=false`, deliveries remain pending.
+- Deduplication is event-key based; a deliberate repeat of the same status or event for the same recipient is suppressed.
+- No scheduled reminder for overdue production tasks.
+
+### Commands
+
+```bash
+docker compose up -d db redis
+npm run prisma:migrate:deploy
+npm test
+npm run test:integration
+npm run build
+npm run dev
+```
+
+### Next phase handoff
+
+- Add settings and configurable shop-wide notification rules.
+- Add real email/WhatsApp/metal-price adapters with retry and provider event reconciliation.
+- Add notification administration, resend and dead-letter tooling.
+- Add production due-date reminders and escalation policies.
+- Add shipment tracking, delivery completion and cancellation policies.

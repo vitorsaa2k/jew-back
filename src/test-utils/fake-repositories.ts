@@ -80,6 +80,10 @@ export class InMemoryUserRepository implements UserRepository {
   async findFirstOwner(): Promise<UserRecord | null> {
     return this.records.find((user) => user.role === 'OWNER') ?? null
   }
+
+  async findActiveByRoles(roles: UserRecord['role'][]): Promise<UserRecord[]> {
+    return this.records.filter((user) => user.isActive && roles.includes(user.role))
+  }
 }
 
 export class InMemorySessionRepository implements SessionRepository {

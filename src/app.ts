@@ -29,6 +29,7 @@ import {
   createEmployeeTaskRoutes,
   createProductionTaskRoutes,
 } from './modules/production/production-task.routes.ts'
+import { createNotificationRoutes } from './modules/notifications/notification.routes.ts'
 import { createAppDependencies } from './container.ts'
 import type { AppDependencies } from './container.ts'
 import { errorHandler } from './shared/errors/error-handler.ts'
@@ -95,6 +96,7 @@ export function createApp(dependencies: AppDependencies = createAppDependencies(
     '/pricing',
     createPricingRoutes({
       rateService: dependencies.rateService,
+      metalRateSyncService: dependencies.metalRateSyncService,
       ruleService: dependencies.ruleService,
       pricingService: dependencies.pricingService,
       productRepository: dependencies.productRepository,
@@ -174,6 +176,13 @@ export function createApp(dependencies: AppDependencies = createAppDependencies(
     '/employee/tasks',
     createEmployeeTaskRoutes({
       productionTaskService: dependencies.productionTaskService,
+      sessionService: dependencies.sessionService,
+    }),
+  )
+  api.route(
+    '/notifications',
+    createNotificationRoutes({
+      notificationService: dependencies.notificationService,
       sessionService: dependencies.sessionService,
     }),
   )

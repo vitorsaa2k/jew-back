@@ -32,6 +32,73 @@ describe('loadEnv', () => {
     expect(env.SESSION_COOKIE_SAME_SITE).toBe('lax')
     expect(env.SESSION_COOKIE_SECURE).toBeUndefined()
     expect(env.SESSION_COOKIE_DOMAIN).toBeUndefined()
+    expect(env.REDIS_URL).toBe('redis://localhost:6380')
+    expect(env.JOBS_ENABLED).toBe(true)
+    expect(env.QUOTATION_EXPIRY_INTERVAL_MINUTES).toBe(10)
+    expect(env.METAL_RATE_SYNC_INTERVAL_MINUTES).toBe(30)
+    expect(env.NOTIFICATION_SWEEP_INTERVAL_MINUTES).toBe(5)
+    expect(env.EMAIL_PROVIDER).toBe('mock')
+    expect(env.EMAIL_FROM).toBe('no-reply@example.com')
+    expect(env.WHATSAPP_PROVIDER).toBe('disabled')
+    expect(env.METAL_PRICE_PROVIDER).toBe('mock')
+  })
+
+  it('parses background job and notification settings', () => {
+    const env = loadEnv({
+      ...validEnv,
+      REDIS_URL: 'rediss://redis.example.com:6380',
+      JOBS_ENABLED: 'false',
+      QUOTATION_EXPIRY_INTERVAL_MINUTES: '15',
+      METAL_RATE_SYNC_INTERVAL_MINUTES: '60',
+      NOTIFICATION_SWEEP_INTERVAL_MINUTES: '2',
+      EMAIL_PROVIDER: 'disabled',
+      EMAIL_FROM: 'alerts@example.com',
+      WHATSAPP_PROVIDER: 'disabled',
+      METAL_PRICE_PROVIDER: 'disabled',
+    })
+
+    expect(env.REDIS_URL).toBe('rediss://redis.example.com:6380')
+    expect(env.JOBS_ENABLED).toBe(false)
+    expect(env.QUOTATION_EXPIRY_INTERVAL_MINUTES).toBe(15)
+    expect(env.METAL_RATE_SYNC_INTERVAL_MINUTES).toBe(60)
+    expect(env.NOTIFICATION_SWEEP_INTERVAL_MINUTES).toBe(2)
+    expect(env.EMAIL_PROVIDER).toBe('disabled')
+    expect(env.EMAIL_FROM).toBe('alerts@example.com')
+    expect(env.METAL_PRICE_PROVIDER).toBe('disabled')
+  })
+
+  it('rejects invalid background job and notification settings', () => {
+    expect(() => loadEnv({ ...validEnv, REDIS_URL: 'http://localhost:6380' })).toThrow(
+      /REDIS_URL/,
+    )
+    expect(() => loadEnv({ ...validEnv, QUOTATION_EXPIRY_INTERVAL_MINUTES: '0' })).toThrow(
+      /QUOTATION_EXPIRY_INTERVAL_MINUTES/,
+    )
+    expect(() => loadEnv({ ...validEnv, METAL_RATE_SYNC_INTERVAL_MINUTES: '1441' })).toThrow(
+      /METAL_RATE_SYNC_INTERVAL_MINUTES/,
+    )
+    expect(() => loadEnv({ ...validEnv, NOTIFICATION_SWEEP_INTERVAL_MINUTES: 'abc' })).toThrow(
+      /NOTIFICATION_SWEEP_INTERVAL_MINUTES/,
+    )
+    expect(() => loadEnv({ ...validEnv, EMAIL_PROVIDER: 'smtp' })).toThrow(/EMAIL_PROVIDER/)
+    expect(() => loadEnv({ ...validEnv, EMAIL_FROM: 'not-an-email' })).toThrow(/EMAIL_FROM/)
+    expect(() => loadEnv({ ...validEnv, WHATSAPP_PROVIDER: 'mock' })).toThrow(
+      /WHATSAPP_PROVIDER/,
+    )
+    expect(() => loadEnv({ ...validEnv, METAL_PRICE_PROVIDER: 'real' })).toThrow(
+      /METAL_PRICE_PROVIDER/,
+    )
+  })
+
+  it('rejects the mock metal price provider in production', () => {
+    expect(() =>
+      loadEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        PAYMENT_WEBHOOK_SECRET: 'b'.repeat(16),
+        METAL_PRICE_PROVIDER: 'mock',
+      }),
+    ).toThrow(/METAL_PRICE_PROVIDER/)
   })
 
   it('parses cookie overrides', () => {

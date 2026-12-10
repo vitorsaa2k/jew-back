@@ -18,6 +18,8 @@ import type { CategoryService } from './modules/categories/category.service.ts'
 import { createMetalRateRepository } from './modules/pricing/rate.repository.prisma.ts'
 import { createMetalRateService } from './modules/pricing/rate.service.ts'
 import type { MetalRateService } from './modules/pricing/rate.service.ts'
+import { createMetalRateSyncService } from './modules/pricing/metal-rate-sync.service.ts'
+import type { MetalRateSyncService } from './modules/pricing/metal-rate-sync.service.ts'
 import { createPricingRuleRepository } from './modules/pricing/rule.repository.prisma.ts'
 import { createPricingRuleService } from './modules/pricing/rule.service.ts'
 import type { PricingRuleService } from './modules/pricing/rule.service.ts'
@@ -45,7 +47,22 @@ import type { PaymentService } from './modules/payments/payment.service.ts'
 import { createProductionTaskRepository } from './modules/production/production-task.repository.prisma.ts'
 import { createProductionTaskService } from './modules/production/production-task.service.ts'
 import type { ProductionTaskService } from './modules/production/production-task.service.ts'
+import { createNotificationRepository } from './modules/notifications/notification.repository.prisma.ts'
+import { createNotificationService } from './modules/notifications/notification.service.ts'
+import type { NotificationService } from './modules/notifications/notification.service.ts'
+import { createNotificationDeliveryService } from './modules/notifications/notification-delivery.service.ts'
+import type { NotificationDeliveryService } from './modules/notifications/notification-delivery.service.ts'
+import { noopNotificationDeliveryQueue } from './modules/notifications/notification-delivery.queue.ts'
+import type { NotificationDeliveryQueue } from './modules/notifications/notification-delivery.queue.ts'
+import { createSafeNotificationPublisher } from './modules/notifications/notification-publisher.ts'
 import { createPaymentProvider } from './integrations/payments/payment-provider.factory.ts'
+import { createEmailProvider } from './integrations/email/email-provider.factory.ts'
+import { createWhatsAppProvider } from './integrations/messaging/whatsapp-provider.factory.ts'
+import { createMetalPriceProvider } from './integrations/metal-prices/metal-price-provider.factory.ts'
+
+export interface AppDependenciesOptions {
+  notificationDeliveryQueue?: NotificationDeliveryQueue
+}
 
 export interface AppDependencies {
   authService: AuthService
@@ -54,6 +71,7 @@ export interface AppDependencies {
   materialService: MaterialService
   categoryService: CategoryService
   rateService: MetalRateService
+  metalRateSyncService: MetalRateSyncService
   ruleService: PricingRuleService
   pricingService: PricingService
   productService: ProductService
@@ -64,9 +82,15 @@ export interface AppDependencies {
   orderService: OrderService
   paymentService: PaymentService
   productionTaskService: ProductionTaskService
+  notificationService: NotificationService
+  notificationDeliveryService: NotificationDeliveryService
 }
 
-export function createAppDependencies(): AppDependencies {
+export function createAppDependencies(
+  options: AppDependenciesOptions = {},
+): AppDependencies {
+  const notificationDeliveryQueue =
+    options.notificationDeliveryQueue ?? noopNotificationDeliveryQueue
   const users = createUserRepository(prisma)
   const sessions = createSessionRepository(prisma)
   const sessionService = createSessionService({ sessions, users })
@@ -81,7 +105,25 @@ export function createAppDependencies(): AppDependencies {
   const orders = createOrderRepository(prisma)
   const payments = createPaymentRepository(prisma)
   const productionTasks = createProductionTaskRepository(prisma)
+  const notificationRepository = createNotificationRepository(prisma)
   const storage = createLocalStorageAdapter({ directory: env.STORAGE_LOCAL_DIR })
+  const emailProvider = createEmailProvider(env)
+  const whatsappProvider = createWhatsAppProvider(env)
+  const notificationDeliveryService = createNotificationDeliveryService({
+    notifications: notificationRepository,
+    emailProvider,
+    whatsappProvider,
+    queue: notificationDeliveryQueue,
+  })
+  const notificationService = createNotificationService({
+    notifications: notificationRepository,
+    customers: customerRepository,
+    users,
+    emailProvider,
+    whatsappProvider,
+    deliveryQueue: notificationDeliveryQueue,
+  })
+  const notificationPublisher = createSafeNotificationPublisher(notificationService)
   const pricingService = createPricingService({ rates, rules })
   const customerService = createCustomerService({ customers: customerRepository, users })
   const productionTaskService = createProductionTaskService({
@@ -89,12 +131,14 @@ export function createAppDependencies(): AppDependencies {
     orders,
     users,
     storage,
+    notificationPublisher,
   })
   const paymentService = createPaymentService({
     payments,
     orders,
     provider: createPaymentProvider(env),
     production: productionTaskService,
+    notificationPublisher,
   })
   const orderService = createOrderService({
     orders,
@@ -104,6 +148,7 @@ export function createAppDependencies(): AppDependencies {
     pricing: pricingService,
     paymentService,
     production: productionTaskService,
+    notificationPublisher,
   })
 
   return {
@@ -117,6 +162,11 @@ export function createAppDependencies(): AppDependencies {
     materialService: createMaterialService({ materials }),
     categoryService: createCategoryService({ categories }),
     rateService: createMetalRateService({ rates, materials }),
+    metalRateSyncService: createMetalRateSyncService({
+      materials,
+      rates,
+      provider: createMetalPriceProvider(env),
+    }),
     ruleService: createPricingRuleService({ rules }),
     pricingService,
     productService: createProductService({
@@ -140,9 +190,12 @@ export function createAppDependencies(): AppDependencies {
       customers: customerRepository,
       customerService,
       materials,
+      notificationPublisher,
     }),
     orderService,
     paymentService,
     productionTaskService,
+    notificationService,
+    notificationDeliveryService,
   }
 }

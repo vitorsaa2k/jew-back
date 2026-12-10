@@ -19,6 +19,10 @@ import type {
 } from '../orders/order.types.ts'
 import type { OrderRepository } from '../orders/order.repository.ts'
 import type { ProductionTaskGenerator } from '../production/production-task.types.ts'
+import {
+  noopNotificationPublisher,
+  type NotificationPublisher,
+} from '../notifications/notification.types.ts'
 import { assertPaymentTransition } from '../orders/order-transitions.ts'
 import { toAdminOrderDto } from '../orders/order.mapper.ts'
 import { toAdminOrderPaymentDto } from './payment.mapper.ts'
@@ -64,6 +68,7 @@ export interface PaymentServiceDeps {
   orders: OrderRepository
   provider: PaymentProvider
   production: ProductionTaskGenerator
+  notificationPublisher?: NotificationPublisher
   now?: () => Date
 }
 
@@ -103,6 +108,7 @@ export function createPaymentService({
   orders,
   provider,
   production,
+  notificationPublisher = noopNotificationPublisher,
   now = () => new Date(),
 }: PaymentServiceDeps): PaymentService {
   async function applyVerifiedEvent(
@@ -144,6 +150,17 @@ export function createPaymentService({
     }
 
     const result = await payments.applyEvent(data)
+
+    if (!result.duplicate && status === 'PAID') {
+      await notificationPublisher.publish({
+        type: 'PAYMENT_CONFIRMED',
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerId: order.customerId,
+        amount: payment.amount.toFixed(4),
+        currency: payment.currency,
+      })
+    }
 
     return { duplicate: result.duplicate, orderId: order.id }
   }
@@ -278,6 +295,15 @@ export function createPaymentService({
         actorUserId: actor.id,
         reason: input.reason ?? null,
         occurredAt: timestamp,
+      })
+
+      await notificationPublisher.publish({
+        type: 'PAYMENT_CONFIRMED',
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerId: order.customerId,
+        amount: payment.amount.toFixed(4),
+        currency: payment.currency,
       })
 
       await production.ensureTasksForOrder(order.id)

@@ -9,6 +9,7 @@ import { createUsersService } from '../modules/users/users.service.ts'
 import { createMaterialService } from '../modules/materials/material.service.ts'
 import { createCategoryService } from '../modules/categories/category.service.ts'
 import { createMetalRateService } from '../modules/pricing/rate.service.ts'
+import { createMetalRateSyncService } from '../modules/pricing/metal-rate-sync.service.ts'
 import { createPricingRuleService } from '../modules/pricing/rule.service.ts'
 import { createPricingService } from '../modules/pricing/pricing.service.ts'
 import { createProductService } from '../modules/catalog/product.service.ts'
@@ -18,6 +19,12 @@ import { createQuotationService } from '../modules/quotations/quotation.service.
 import { createOrderService } from '../modules/orders/order.service.ts'
 import { createPaymentService } from '../modules/payments/payment.service.ts'
 import { createProductionTaskService } from '../modules/production/production-task.service.ts'
+import { createNotificationService } from '../modules/notifications/notification.service.ts'
+import { createNotificationDeliveryService } from '../modules/notifications/notification-delivery.service.ts'
+import { noopNotificationDeliveryQueue } from '../modules/notifications/notification-delivery.queue.ts'
+import { createMockEmailProvider } from '../integrations/email/mock-email.provider.ts'
+import { createDisabledWhatsAppProvider } from '../integrations/messaging/disabled-whatsapp.provider.ts'
+import { createMockMetalPriceProvider } from '../integrations/metal-prices/mock-metal-price.provider.ts'
 import { createMockPaymentProvider } from '../integrations/payments/mock-payment.provider.ts'
 import {
   InMemoryCategoryRepository,
@@ -38,6 +45,7 @@ import {
   InMemoryPaymentRepository,
 } from './phase5-fakes.ts'
 import { InMemoryProductionTaskRepository } from './phase6-fakes.ts'
+import { InMemoryNotificationRepository } from './phase7-fakes.ts'
 
 export const TEST_SESSION_SECRET = 'test-session-secret-with-at-least-32-characters'
 export const TEST_PAYMENT_WEBHOOK_SECRET = 'test-payment-webhook-secret-123456'
@@ -58,7 +66,27 @@ export function createTestContext() {
   orders.bindPayments(payments)
   payments.bindOrders(orders)
   const productionTasks = new InMemoryProductionTaskRepository(orders, users)
+  const notifications = new InMemoryNotificationRepository()
   const storage = new InMemoryStorageAdapter()
+  const emailProvider = createMockEmailProvider({
+    from: 'no-reply@example.com',
+    logger: { info() {} },
+  })
+  const whatsappProvider = createDisabledWhatsAppProvider()
+  const notificationDeliveryService = createNotificationDeliveryService({
+    notifications,
+    emailProvider,
+    whatsappProvider,
+    queue: noopNotificationDeliveryQueue,
+  })
+  const notificationService = createNotificationService({
+    notifications,
+    customers,
+    users,
+    emailProvider,
+    whatsappProvider,
+    deliveryQueue: noopNotificationDeliveryQueue,
+  })
   const sessionService = createSessionService({
     sessions,
     users,
@@ -75,6 +103,12 @@ export function createTestContext() {
   const materialService = createMaterialService({ materials })
   const categoryService = createCategoryService({ categories })
   const rateService = createMetalRateService({ rates, materials })
+  const metalRateSyncService = createMetalRateSyncService({
+    materials,
+    rates,
+    provider: createMockMetalPriceProvider(),
+    logger: { error() {} },
+  })
   const ruleService = createPricingRuleService({ rules })
   const pricingService = createPricingService({ rates, rules })
   const productService = createProductService({
@@ -96,18 +130,21 @@ export function createTestContext() {
     customers,
     customerService,
     materials,
+    notificationPublisher: notificationService,
   })
   const productionTaskService = createProductionTaskService({
     tasks: productionTasks,
     orders,
     users,
     storage,
+    notificationPublisher: notificationService,
   })
   const paymentService = createPaymentService({
     payments,
     orders,
     provider: createMockPaymentProvider({ secret: TEST_PAYMENT_WEBHOOK_SECRET }),
     production: productionTaskService,
+    notificationPublisher: notificationService,
   })
   const orderService = createOrderService({
     orders,
@@ -117,6 +154,7 @@ export function createTestContext() {
     pricing: pricingService,
     paymentService,
     production: productionTaskService,
+    notificationPublisher: notificationService,
   })
   const app = createApp({
     authService,
@@ -125,6 +163,7 @@ export function createTestContext() {
     materialService,
     categoryService,
     rateService,
+    metalRateSyncService,
     ruleService,
     pricingService,
     productService,
@@ -135,6 +174,8 @@ export function createTestContext() {
     orderService,
     paymentService,
     productionTaskService,
+    notificationService,
+    notificationDeliveryService,
   })
 
   return {
@@ -152,6 +193,7 @@ export function createTestContext() {
     orders,
     payments,
     productionTasks,
+    notifications,
     storage,
     sessionService,
     authService,
@@ -159,6 +201,7 @@ export function createTestContext() {
     materialService,
     categoryService,
     rateService,
+    metalRateSyncService,
     ruleService,
     pricingService,
     productService,
@@ -168,6 +211,8 @@ export function createTestContext() {
     orderService,
     paymentService,
     productionTaskService,
+    notificationService,
+    notificationDeliveryService,
   }
 }
 

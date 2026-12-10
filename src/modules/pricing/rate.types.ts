@@ -11,6 +11,7 @@ export interface MetalRateRecord {
   pricePerGram: Decimal
   currency: string
   source: string
+  sourceRef: string | null
   recordedAt: Date
   isManual: boolean
   createdAt: Date
@@ -21,7 +22,9 @@ export interface CreateMetalRateInput {
   pricePerGram: string
   currency: string
   source: string
+  sourceRef?: string | null
   recordedAt: Date
+  isManual?: boolean
 }
 
 export interface ListMetalRatesParams {

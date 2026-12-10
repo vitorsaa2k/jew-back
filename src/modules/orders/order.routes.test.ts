@@ -256,6 +256,39 @@ describe('order routes', () => {
     expect(paymentForOrder(context, body.data.order.id).providerPaymentId).toBeTruthy()
   })
 
+  it('notifies staff about new orders and customers about confirmed payments', async () => {
+    const context = await setup()
+    const created = await createOrder(context, context.customerUser.cookie)
+    const payment = paymentForOrder(context, created.body.data.order.id)
+
+    const newOrder = context.notifications.records.find(
+      (notification) => notification.type === 'NEW_ORDER',
+    )
+
+    expect(newOrder?.userId).toBe(context.manager.user.id)
+    expect(newOrder?.deliveries[0]).toMatchObject({
+      channel: 'EMAIL',
+      status: 'PENDING',
+    })
+
+    await sendWebhook(context, {
+      id: 'evt_notification_1',
+      type: 'PAYMENT_SUCCEEDED',
+      data: {
+        paymentId: payment.providerPaymentId,
+        amount: '1700.0000',
+        currency: 'BRL',
+      },
+    })
+
+    const paymentNotification = context.notifications.records.find(
+      (notification) => notification.type === 'PAYMENT_CONFIRMED',
+    )
+
+    expect(paymentNotification?.userId).toBe(context.customerUser.user.id)
+    expect(paymentNotification?.deliveries[0]?.channel).toBe('EMAIL')
+  })
+
   it('stores internal pricing snapshots visible to managers only', async () => {
     const context = await setup()
     const created = await createOrder(context, context.customerUser.cookie)

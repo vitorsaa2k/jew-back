@@ -56,7 +56,7 @@ export class InMemoryProductionTaskRepository implements ProductionTaskRepositor
               id: order.id,
               orderNumber: order.orderNumber,
               status: order.status,
-              customer: { name: order.customer.name },
+              customer: { id: order.customer.id, name: order.customer.name },
             }
           : record.orderItem.order,
       },
@@ -178,7 +178,7 @@ export class InMemoryProductionTaskRepository implements ProductionTaskRepositor
             id: order.id,
             orderNumber: order.orderNumber,
             status: order.status,
-            customer: { name: order.customer.name },
+            customer: { id: order.customer.id, name: order.customer.name },
           },
         },
         status: 'WAITING',

@@ -12,6 +12,8 @@ export default defineConfig({
       FRONTEND_URL: 'http://localhost:5173',
       DEFAULT_CURRENCY: 'BRL',
       SESSION_SECRET: 'test-session-secret-with-at-least-32-characters',
+      REDIS_URL: 'redis://localhost:6380',
+      JOBS_ENABLED: 'false',
     },
   },
 })

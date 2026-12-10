@@ -20,7 +20,9 @@ export function createMetalRateRepository(db: PrismaClient): MetalRateRepository
           pricePerGram: data.pricePerGram,
           currency: data.currency,
           source: data.source,
+          sourceRef: data.sourceRef ?? null,
           recordedAt: data.recordedAt,
+          isManual: data.isManual ?? true,
         },
         include: { material: materialSelect },
       })

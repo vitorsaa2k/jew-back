@@ -50,7 +50,7 @@ A local PostgreSQL instance already listens on `5432`. Docker Compose maps conta
 
 ## ADR-007: No Redis or BullMQ yet
 
-Status: accepted (Phase 1)
+Status: superseded by ADR-032 (Phase 7)
 
 Background jobs, caching and queues are not required for foundation work. Add Redis/BullMQ only when a phase introduces asynchronous work.
 
@@ -68,7 +68,7 @@ Never use JavaScript floating-point arithmetic for money, prices, weights or tot
 
 ## ADR-010: Database-only Docker Compose
 
-Status: accepted (Phase 1)
+Status: superseded by ADR-036 (Phase 7)
 
 `docker-compose.yml` starts PostgreSQL only. The backend Dockerfile builds a separate production image. Migrations run from the host or CI using `npm run prisma:migrate:deploy`; the runtime image does not include the Prisma CLI. A full compose stack can be added later if deployment requires it.
 
@@ -154,7 +154,7 @@ Clients submit cost inputs only. The server computes `subtotal - discount + manu
 
 ## ADR-024: Lazy quotation expiry
 
-Status: accepted (Phase 4)
+Status: accepted (Phase 4), amended by ADR-034 (Phase 7)
 
 No scheduler is required. List, detail, accept and reject operations mark overdue `SENT` quotations as `EXPIRED` before reading or changing them. The linked custom request becomes `EXPIRED` only when no other `DRAFT` or `SENT` quotation remains. This accepts a stale status in the database until the next quotation read.
 
@@ -205,3 +205,37 @@ Confirmed orders generate exactly one `ProductionTask` per `OrderItem`, enforced
 `CONFIRMED -> IN_PRODUCTION` follows the first started task. `IN_PRODUCTION -> READY` follows the last completed task, and the manager order-status endpoint enforces the same rule. Production never sets `DELIVERED`. The order service receives only a small `ProductionTaskGenerator` interface, avoiding a circular service dependency.
 
 Production history is an append-only activity log separate from order status history. Order progress writes use the `PRODUCTION` event source. Customer-facing task DTOs omit all financial fields to prevent internal cost leakage.
+
+## ADR-032: Redis and BullMQ for durable background work
+
+Status: accepted (Phase 7)
+
+Phase 7 introduces external notification delivery and periodic maintenance, so in-process timers are insufficient. BullMQ queues run with Redis 7 and the `jew` prefix. Notification deliveries use deterministic `delivery-<id>` job IDs, five attempts and exponential backoff. A recurring sweep re-enqueues stale `PENDING` or `FAILED` rows below the attempt limit, covering enqueue failures and process restarts. Jobs start after PostgreSQL connects and before HTTP serving; startup fails when Redis is unreachable while `JOBS_ENABLED=true`.
+
+The project passes native ioredis clients to BullMQ instead of connection option objects. BullMQ v6 cannot lazily load optional ioredis through `require` in this native ESM runtime, so explicit clients also make lifecycle and shutdown deterministic. Each queue and worker owns a client, and shutdown closes all clients after the workers stop.
+
+## ADR-033: Notification persistence is synchronous, delivery is asynchronous
+
+Status: accepted (Phase 7)
+
+Domain operations persist in-app notifications and delivery rows synchronously, then return. External providers run through BullMQ, so a slow provider cannot fail an order, payment or production update. The production publisher wrapper logs notification failures instead of propagating them into the business transaction. Dedupe keys make repeated domain events idempotent. Disabled providers create `SKIPPED` delivery rows and never call `send`.
+
+Unit and route tests inject an in-memory notification repository and a no-op delivery queue, preserving fast tests without Redis. One integration test exercises the real PostgreSQL tables and BullMQ worker against live Redis.
+
+## ADR-034: Schedulers complement lazy quotation expiry
+
+Status: accepted (Phase 7)
+
+Quotation reads still expire overdue quotes lazily, so correctness does not depend on a scheduler. A BullMQ scheduler also calls `QuotationService.expireOverdue` every 10 minutes so statuses and notifications converge without traffic. The sweep and metal-rate schedulers use `upsertJobScheduler` with stable IDs, preventing duplicate schedules across restarts. Intervals are environment-configurable, and `JOBS_ENABLED=false` disables workers and schedulers for environments without Redis.
+
+## ADR-035: Provider adapters with disabled and production guards
+
+Status: accepted (Phase 7)
+
+Email, WhatsApp and metal-price integrations use small provider interfaces. Development defaults to a logging mock email provider and a mock metal-price provider with fixed XAU/GOLD and XAG/SILVER quotes. WhatsApp and disabled email modes never send. The mock metal-price provider is rejected in production, so production requires an explicit real adapter before scheduled sync is enabled. Metal sync validates price, currency, source reference, timestamp and active material before appending a rate. Manual rates remain `isManual=true`; provider rates use `isManual=false` and a unique source reference to prevent duplicate appends.
+
+## ADR-036: Docker Compose runs PostgreSQL and Redis
+
+Status: accepted (Phase 7)
+
+`docker-compose.yml` now starts PostgreSQL 17 on host port `5433` and Redis 7 on host port `6380`. Redis uses `maxmemory-policy noeviction` because BullMQ queues must not lose jobs under memory pressure, and a named volume keeps local queue state across restarts. The API image remains separate; Redis is an external dependency configured by `REDIS_URL`.

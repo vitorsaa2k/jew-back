@@ -400,6 +400,43 @@ describe('production task routes', () => {
     expect(orderReady?.status).toBe('READY')
   })
 
+  it('emits notifications as production progresses to order ready', async () => {
+    const context = await setup()
+    const { taskId } = await confirmOrder(context)
+    await assignTask(context, taskId)
+
+    await context.app.request(
+      `/api/v1/production/tasks/${taskId}/status`,
+      requestInit('PATCH', context.employee.cookie, { status: 'IN_PROGRESS' }),
+    )
+    await context.app.request(
+      `/api/v1/production/tasks/${taskId}/status`,
+      requestInit('PATCH', context.employee.cookie, { status: 'QUALITY_CHECK' }),
+    )
+    await context.app.request(
+      `/api/v1/production/tasks/${taskId}/status`,
+      requestInit('PATCH', context.manager.cookie, {
+        status: 'COMPLETED',
+        note: 'Inspected',
+      }),
+    )
+
+    const types = new Set(
+      context.notifications.records.map((notification) => notification.type),
+    )
+    const assigned = context.notifications.records.find(
+      (notification) => notification.type === 'PRODUCTION_ASSIGNED',
+    )
+
+    expect(types).toContain('NEW_ORDER')
+    expect(types).toContain('PAYMENT_CONFIRMED')
+    expect(types).toContain('PRODUCTION_ASSIGNED')
+    expect(types).toContain('PRODUCTION_STARTED')
+    expect(types).toContain('PRODUCTION_COMPLETED')
+    expect(types).toContain('ORDER_READY')
+    expect(assigned?.userId).toBe(context.employee.user.id)
+  })
+
   it('blocks READY until every production task is complete', async () => {
     const context = await setup()
     const { orderId } = await confirmOrder(context)

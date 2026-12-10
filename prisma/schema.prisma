@@ -124,23 +124,107 @@ enum PaymentEventType {
   PAYMENT_CONFIRMED_MANUALLY
 }
 
+enum NotificationType {
+  NEW_ORDER
+  PAYMENT_CONFIRMED
+  ORDER_STATUS_CHANGED
+  PRODUCTION_STARTED
+  PRODUCTION_COMPLETED
+  ORDER_READY
+  NEW_QUOTATION
+  QUOTATION_ACCEPTED
+  PRODUCTION_ASSIGNED
+  PRODUCTION_PROBLEM
+}
+
+enum NotificationChannel {
+  EMAIL
+  WHATSAPP
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
 model User {
-  id                      String               @id @default(uuid()) @db.Uuid
+  id                      String                   @id @default(uuid()) @db.Uuid
   name                    String
-  email                   String               @unique
-  passwordHash            String               @map("password_hash")
-  role                    Role                 @default(CUSTOMER)
-  isActive                Boolean              @default(true) @map("is_active")
-  createdAt               DateTime             @default(now()) @map("created_at")
-  updatedAt               DateTime             @updatedAt @map("updated_at")
+  email                   String                   @unique
+  passwordHash            String                   @map("password_hash")
+  role                    Role                     @default(CUSTOMER)
+  isActive                Boolean                  @default(true) @map("is_active")
+  createdAt               DateTime                 @default(now()) @map("created_at")
+  updatedAt               DateTime                 @updatedAt @map("updated_at")
   sessions                Session[]
   customer                Customer?
-  productionTasksAssigned ProductionTask[]     @relation("ProductionTaskAssignee")
-  productionActivities    ProductionActivity[] @relation("ProductionActivityActor")
+  productionTasksAssigned ProductionTask[]         @relation("ProductionTaskAssignee")
+  productionActivities    ProductionActivity[]     @relation("ProductionActivityActor")
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
 
   @@index([role])
   @@index([isActive])
   @@map("users")
+}
+
+model Notification {
+  id             String                @id @default(uuid()) @db.Uuid
+  userId         String?               @map("user_id") @db.Uuid
+  user           User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type           NotificationType
+  title          String
+  message        String
+  data           Json?
+  dedupeKey      String                @unique @map("dedupe_key")
+  recipientName  String                @map("recipient_name")
+  recipientEmail String                @map("recipient_email")
+  recipientPhone String?               @map("recipient_phone")
+  readAt         DateTime?             @map("read_at")
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+
+  deliveries NotificationDelivery[]
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([type])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type            NotificationType
+  emailEnabled    Boolean          @default(true) @map("email_enabled")
+  whatsappEnabled Boolean          @default(false) @map("whatsapp_enabled")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  @@unique([userId, type])
+  @@index([userId])
+  @@map("notification_preferences")
+}
+
+model NotificationDelivery {
+  id                String                     @id @default(uuid()) @db.Uuid
+  notificationId    String                     @map("notification_id") @db.Uuid
+  notification      Notification               @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  channel           NotificationChannel
+  status            NotificationDeliveryStatus @default(PENDING)
+  attempts          Int                        @default(0)
+  lastError         String?                    @map("last_error")
+  providerMessageId String?                    @map("provider_message_id")
+  sentAt            DateTime?                  @map("sent_at")
+  createdAt         DateTime                   @default(now()) @map("created_at")
+  updatedAt         DateTime                   @updatedAt @map("updated_at")
+
+  @@unique([notificationId, channel])
+  @@index([status, createdAt])
+  @@map("notification_deliveries")
 }
 
 model Session {
@@ -202,10 +286,12 @@ model MetalRate {
   pricePerGram Decimal  @map("price_per_gram") @db.Decimal(18, 4)
   currency     String   @db.VarChar(3)
   source       String
+  sourceRef    String?  @map("source_ref")
   recordedAt   DateTime @default(now()) @map("recorded_at")
   isManual     Boolean  @default(true) @map("is_manual")
   createdAt    DateTime @default(now()) @map("created_at")
 
+  @@unique([materialId, currency, source, sourceRef])
   @@index([materialId, currency, recordedAt(sort: Desc)])
   @@index([currency, recordedAt(sort: Desc)])
   @@map("metal_rates")

@@ -99,6 +99,13 @@ describe('quotation routes', () => {
     expect(sendResponse.status).toBe(200)
     expect(sendBody.data.quotation.status).toBe('SENT')
     expect(context.customRequests.records[0]?.status).toBe('QUOTED')
+    expect(
+      context.notifications.records.find(
+        (notification) =>
+          notification.type === 'NEW_QUOTATION' &&
+          notification.userId === context.customerUser.user.id,
+      ),
+    ).toBeDefined()
 
     const acceptResponse = await context.app.request(
       `/api/v1/quotations/${quotationId}/accept`,
@@ -110,6 +117,13 @@ describe('quotation routes', () => {
     expect(acceptBody.data.quotation.status).toBe('ACCEPTED')
     expect(acceptBody.data.quotation.customRequest?.status).toBe('ACCEPTED')
     expect(context.customRequests.records[0]?.status).toBe('ACCEPTED')
+    expect(
+      context.notifications.records.find(
+        (notification) =>
+          notification.type === 'QUOTATION_ACCEPTED' &&
+          notification.userId === context.manager.user.id,
+      ),
+    ).toBeDefined()
   })
 
   it('lets a customer reject a sent quotation', async () => {

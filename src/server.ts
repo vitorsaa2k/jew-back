@@ -1,9 +1,28 @@
 import { serve } from '@hono/node-server'
 import { createApp } from './app.ts'
 import { env } from './config/env.ts'
+import { createAppDependencies } from './container.ts'
+import {
+  createJobRuntime,
+  createNotificationDeliveryQueue,
+} from './jobs/jobs.runtime.ts'
 import { connectDatabase, disconnectDatabase } from './shared/database/prisma.ts'
 
-const app = createApp()
+const deliveryQueue = env.JOBS_ENABLED ? createNotificationDeliveryQueue(env) : null
+const dependencies = createAppDependencies({
+  ...(deliveryQueue ? { notificationDeliveryQueue: deliveryQueue } : {}),
+})
+const app = createApp(dependencies)
+const jobRuntime =
+  deliveryQueue === null
+    ? null
+    : createJobRuntime({
+        env,
+        deliveryQueue,
+        notificationDeliveryService: dependencies.notificationDeliveryService,
+        quotationService: dependencies.quotationService,
+        metalRateSyncService: dependencies.metalRateSyncService,
+      })
 
 try {
   await connectDatabase()
@@ -14,6 +33,21 @@ try {
     error,
   )
   process.exit(1)
+}
+
+if (jobRuntime) {
+  try {
+    await jobRuntime.start()
+  } catch (error) {
+    console.error('Failed to start background jobs. Check REDIS_URL and that Redis is running.', error)
+    try {
+      await jobRuntime.stop()
+    } catch (jobsError) {
+      console.error('Error while stopping background jobs', jobsError)
+    }
+    await disconnectDatabase()
+    process.exit(1)
+  }
 }
 
 const server = serve(
@@ -46,6 +80,12 @@ function shutdown(signal: NodeJS.Signals): void {
     void (async () => {
       if (serverError) {
         console.error('Error while closing the HTTP server', serverError)
+      }
+
+      try {
+        await jobRuntime?.stop()
+      } catch (jobsError) {
+        console.error('Error while stopping background jobs', jobsError)
       }
 
       try {

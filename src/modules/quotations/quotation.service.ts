@@ -12,6 +12,10 @@ import type { CustomerRepository } from '../customers/customer.repository.ts'
 import type { CustomerService } from '../customers/customer.service.ts'
 import type { CustomRequestRepository } from '../custom-requests/custom-request.repository.ts'
 import type { MaterialRepository } from '../materials/material.repository.ts'
+import {
+  noopNotificationPublisher,
+  type NotificationPublisher,
+} from '../notifications/notification.types.ts'
 import { toQuotationDto } from './quotation.mapper.ts'
 import type { QuotationRepository } from './quotation.repository.ts'
 import type {
@@ -33,6 +37,7 @@ export interface QuotationService {
   send(actor: AuthenticatedUser, id: string): Promise<QuotationDto>
   accept(actor: AuthenticatedUser, id: string): Promise<QuotationDto>
   reject(actor: AuthenticatedUser, id: string): Promise<QuotationDto>
+  expireOverdue(): Promise<{ expired: number }>
 }
 
 export interface QuotationServiceDeps {
@@ -41,6 +46,7 @@ export interface QuotationServiceDeps {
   customers: CustomerRepository
   customerService: CustomerService
   materials: MaterialRepository
+  notificationPublisher?: NotificationPublisher
   now?: () => Date
 }
 
@@ -60,6 +66,7 @@ export function createQuotationService({
   customers,
   customerService,
   materials,
+  notificationPublisher = noopNotificationPublisher,
   now = () => new Date(),
 }: QuotationServiceDeps): QuotationService {
   async function resolveOwnCustomer(actor: AuthenticatedUser) {
@@ -132,12 +139,14 @@ export function createQuotationService({
     }
   }
 
-  async function expireOverdue(): Promise<void> {
-    const { customRequestIds } = await quotations.expireOverdue(now())
+  async function expireOverdue(): Promise<{ expired: number }> {
+    const { count, customRequestIds } = await quotations.expireOverdue(now())
 
     for (const customRequestId of customRequestIds) {
       await syncRequestExpired(customRequestId)
     }
+
+    return { expired: count }
   }
 
   async function loadAuthorized(
@@ -414,6 +423,16 @@ export function createQuotationService({
 
       const refreshed = await quotations.findById(id)
 
+      await notificationPublisher.publish({
+        type: 'NEW_QUOTATION',
+        quotationId: refreshed?.id ?? id,
+        customerId: quotation.customerId,
+        description: quotation.jewelryType ?? quotation.description ?? 'Custom jewelry',
+        finalPrice: quotation.finalPrice.toFixed(4),
+        currency: quotation.currency,
+        expiresAt: quotation.expiresAt,
+      })
+
       return toQuotationDto(refreshed ?? sent)
     },
 
@@ -460,6 +479,15 @@ export function createQuotationService({
 
       const refreshed = await quotations.findById(id)
 
+      await notificationPublisher.publish({
+        type: 'QUOTATION_ACCEPTED',
+        quotationId: refreshed?.id ?? id,
+        customerId: quotation.customerId,
+        description: quotation.jewelryType ?? quotation.description ?? 'Custom jewelry',
+        finalPrice: quotation.finalPrice.toFixed(4),
+        currency: quotation.currency,
+      })
+
       return toQuotationDto(refreshed ?? accepted)
     },
 
@@ -503,6 +531,10 @@ export function createQuotationService({
       const refreshed = await quotations.findById(id)
 
       return toQuotationDto(refreshed ?? rejected)
+    },
+
+    async expireOverdue() {
+      return expireOverdue()
     },
   }
 }

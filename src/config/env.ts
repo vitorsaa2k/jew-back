@@ -42,6 +42,21 @@ const envSchema = z
       .string()
       .min(16, 'PAYMENT_WEBHOOK_SECRET must contain at least 16 characters')
       .optional(),
+    REDIS_URL: z
+      .string()
+      .regex(/^rediss?:\/\//, 'REDIS_URL must be a Redis connection string')
+      .default('redis://localhost:6380'),
+    JOBS_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    QUOTATION_EXPIRY_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(10),
+    METAL_RATE_SYNC_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
+    NOTIFICATION_SWEEP_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(5),
+    EMAIL_PROVIDER: z.enum(['mock', 'disabled']).default('mock'),
+    EMAIL_FROM: z.email().default('no-reply@example.com'),
+    WHATSAPP_PROVIDER: z.enum(['disabled']).default('disabled'),
+    METAL_PRICE_PROVIDER: z.enum(['mock', 'disabled']).default('mock'),
   })
   .superRefine((value, ctx) => {
     if (value.SESSION_COOKIE_SAME_SITE === 'none' && value.SESSION_COOKIE_SECURE !== true) {
@@ -57,6 +72,14 @@ const envSchema = z
         code: 'custom',
         path: ['PAYMENT_WEBHOOK_SECRET'],
         message: 'PAYMENT_WEBHOOK_SECRET is required in production',
+      })
+    }
+
+    if (value.NODE_ENV === 'production' && value.METAL_PRICE_PROVIDER === 'mock') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['METAL_PRICE_PROVIDER'],
+        message: 'METAL_PRICE_PROVIDER must not be "mock" in production',
       })
     }
   })

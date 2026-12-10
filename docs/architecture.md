@@ -39,9 +39,14 @@ src/
 │   ├── orders/         # order lifecycle, snapshots and history
 │   ├── payments/       # payment records, webhook and manual confirmation
 │   ├── production/     # production tasks, assignment, history and attachments
+│   ├── notifications/  # inbox, preferences and delivery orchestration
 │   └── health/
 ├── integrations/
+│   ├── email/          # email provider contract, mock and disabled providers
+│   ├── messaging/      # WhatsApp provider contract and disabled provider
+│   ├── metal-prices/   # metal price provider contract, mock and disabled providers
 │   └── payments/       # provider contract, mock provider and factory
+├── jobs/               # BullMQ queues, workers and schedulers
 ├── shared/
 │   ├── auth/           # roles and permissions
 │   ├── database/       # Prisma client lifecycle and error mapping
@@ -59,7 +64,7 @@ src/
 └── server.ts           # process entry point
 ```
 
-Planned domains: `notifications`, `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
+Planned domains: `settings`. Integrations belong in `src/integrations/`, background jobs in `src/jobs/`.
 
 ## Layering rules
 
@@ -72,7 +77,7 @@ Planned domains: `notifications`, `settings`. Integrations belong in `src/integr
 
 ## Request lifecycle
 
-1. `server.ts` validates environment, connects to PostgreSQL, starts Hono.
+1. `server.ts` validates environment, connects to PostgreSQL, starts BullMQ workers and schedulers when jobs are enabled, then starts Hono.
 2. Global middleware: request logger (skipped in tests), security headers, CORS from `FRONTEND_URL`.
 3. Routes are mounted under `/api/v1`.
 4. Handlers validate input with Zod helpers and call services.
@@ -102,6 +107,15 @@ Planned domains: `notifications`, `settings`. Integrations belong in `src/integr
 | `STORAGE_MAX_FILE_BYTES` | Upload size limit; defaults to `5242880`, maximum `52428800` |
 | `PAYMENT_PROVIDER` | `mock`; defaults to `mock` |
 | `PAYMENT_WEBHOOK_SECRET` | Optional with mock development fallback, minimum 16 characters; required in production |
+| `REDIS_URL` | Redis connection string; defaults to `redis://localhost:6380` |
+| `JOBS_ENABLED` | Boolean; defaults to `true` |
+| `QUOTATION_EXPIRY_INTERVAL_MINUTES` | Integer 1-1440; defaults to `10` |
+| `METAL_RATE_SYNC_INTERVAL_MINUTES` | Integer 1-1440; defaults to `30` |
+| `NOTIFICATION_SWEEP_INTERVAL_MINUTES` | Integer 1-1440; defaults to `5` |
+| `EMAIL_PROVIDER` | `mock` or `disabled`; defaults to `mock` |
+| `EMAIL_FROM` | Sender email address; defaults to `no-reply@example.com` |
+| `WHATSAPP_PROVIDER` | `disabled`; defaults to `disabled` |
+| `METAL_PRICE_PROVIDER` | `mock` or `disabled`; defaults to `mock`, rejected in production |
 
 Invalid configuration aborts startup with a readable issue list. `prisma.config.ts` also loads `.env` because Prisma CLI does not load it automatically in v7.
 
@@ -111,7 +125,7 @@ Invalid configuration aborts startup with a readable issue list. `prisma.config.
 - Generated imports use `.ts` extensions. Source imports use `.ts` extensions too; `tsc` rewrites them to `.js` on build.
 - `src/shared/database/prisma.ts` creates one `PrismaClient` with the `PrismaPg` adapter.
 - Startup runs `SELECT 1`; failure exits the process.
-- `SIGINT`/`SIGTERM` close the HTTP server, disconnect Prisma and force exit after 10 seconds.
+- `SIGINT`/`SIGTERM` close the HTTP server, stop BullMQ workers and queues, disconnect Prisma and force exit after 10 seconds.
 - Prisma error helpers translate unique (`P2002`), not-found (`P2025`) and foreign-key (`P2003`) failures.
 
 Catalog tables:
@@ -132,6 +146,9 @@ Catalog tables:
 | `pricing_snapshots` | Immutable rate, rule and price breakdown for each line |
 | `payments`, `payment_events` | Payment state and idempotent provider events |
 | `order_status_history` | Append-only order and payment status transitions |
+| `notifications` | Persisted in-app notifications with recipient snapshot and dedupe key |
+| `notification_preferences` | Per-user, per-type email and WhatsApp opt-in flags |
+| `notification_deliveries` | One external delivery attempt track per notification and channel |
 
 Database-level invariants:
 
@@ -144,6 +161,8 @@ Database-level invariants:
 - Orders require unique order numbers and at most one order per quotation.
 - Payment provider event IDs are globally unique; provider payment IDs are unique per provider.
 - Order, payment, snapshot and line amounts are non-negative; quantities and payment amounts are positive.
+- Notification dedupe keys and `(notificationId, channel)` delivery pairs are unique.
+- Provider metal rates are unique per material, currency, source and `source_ref`; manual rates keep `source_ref` null.
 
 ## Pricing
 
@@ -201,6 +220,26 @@ Database-level invariants:
 - Payment and order status changes append rows to `order_status_history`.
 - Refund events update payment and order payment status; they do not currently restock or reverse production work.
 
+## Notifications
+
+- Domain services publish `NotificationEvent` values through the `NotificationPublisher` interface. Tests default to a no-op publisher; the production container uses a safe publisher that logs failures instead of breaking the domain transaction.
+- Routing: `NEW_ORDER`, `QUOTATION_ACCEPTED` and `PRODUCTION_PROBLEM` go to active owners and managers; `PAYMENT_CONFIRMED`, `ORDER_STATUS_CHANGED`, `PRODUCTION_STARTED`, `PRODUCTION_COMPLETED`, `ORDER_READY` and `NEW_QUOTATION` go to the owning customer; `PRODUCTION_ASSIGNED` goes to the assigned employee.
+- Notification rows persist synchronously with a recipient snapshot and a unique dedupe key. Repeating an event does not create a second notification or enqueue a second delivery.
+- In-app notifications are always available. Email defaults to enabled and WhatsApp defaults to disabled per user and type; users can change both through the preferences API.
+- External sends are represented by one `notification_deliveries` row per notification and channel. Disabled providers create a `SKIPPED` row without sending. Delivery workers skip already `SENT` or `SKIPPED` rows.
+- Delivery jobs use deterministic `delivery-<id>` job IDs, five attempts with exponential backoff, and a sweep scheduler that re-enqueues stale `PENDING` or `FAILED` deliveries below the attempt limit.
+- Email uses `EmailProvider`. The mock provider logs and returns a fake provider message ID; the disabled provider never sends. WhatsApp uses the same contract and is disabled in this phase.
+
+## Background jobs
+
+- BullMQ queues use the `jew` prefix and a dedicated ioredis client per queue or worker.
+- `notification-delivery` processes external notification deliveries with concurrency 5.
+- `scheduled-jobs` uses idempotent `upsertJobScheduler` entries: quotation expiry every 10 minutes, metal rate sync every 30 minutes and delivery sweep every 5 minutes. Intervals are configurable.
+- Jobs start only after PostgreSQL connects and before the HTTP listener starts. Startup fails if Redis is unreachable while `JOBS_ENABLED=true`. Shutdown closes workers, queues and Redis clients before disconnecting Prisma.
+- Unit and route tests use in-memory repositories and a no-op delivery queue. The Phase 7 integration test runs against PostgreSQL and live Redis.
+- Scheduled metal sync reads active materials, validates provider quotes, stores append-only rates with `isManual=false` and skips duplicate `sourceRef` values. Provider failures return `503` through the manual sync endpoint. Manual routes created by staff keep `isManual=true`.
+- The mock metal price provider is rejected in production; a real provider adapter must be added before production sync is enabled.
+
 ## Storefront
 
 - Public storefront routes are read-only and unauthenticated.
@@ -215,7 +254,8 @@ Database-level invariants:
 - Unit and route tests use Vitest with colocated `*.test.ts` files and in-memory repositories. No database is required.
 - Database integration tests use `*.integration.test.ts` files, a separate `vitest.integration.config.ts` and a disposable PostgreSQL database.
 - Default integration database: `jew_test` on port `5433`. Override it with `TEST_DATABASE_URL`.
-- Run `npm run test:integration` after applying migrations to the test database.
+- Integration tests also use live Redis on port `6380`. Override it with `TEST_REDIS_URL`.
+- Run `npm run test:integration` after applying migrations to the test database and starting Redis.
 
 ## Security baseline
 
@@ -230,7 +270,7 @@ Database-level invariants:
 
 ## Docker
 
-- `docker-compose.yml` runs PostgreSQL only (`postgres:17-alpine`) on host port `5433`, with a named volume and healthcheck.
+- `docker-compose.yml` runs PostgreSQL (`postgres:17-alpine`) on host port `5433` and Redis 7 on host port `6380`, each with a named volume and healthcheck.
 - `Dockerfile` builds the API in three stages: dependencies, build (`prisma generate` + `tsc`), production runtime.
 - The runtime image contains compiled JavaScript and production dependencies only.
 - Migrations are applied from the host or CI with `npm run prisma:migrate:deploy`; the runtime image does not ship the Prisma CLI.

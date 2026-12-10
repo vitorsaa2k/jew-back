@@ -28,7 +28,7 @@ const productionTaskInclude = {
           id: true,
           orderNumber: true,
           status: true,
-          customer: { select: { name: true } },
+          customer: { select: { id: true, name: true } },
         },
       },
     },

@@ -8,14 +8,14 @@ Stack: Node.js, TypeScript, Hono, PostgreSQL, Prisma, Zod, Vitest, Docker.
 
 - Node.js 24+
 - npm
-- Docker Desktop (for PostgreSQL)
+- Docker Desktop (for PostgreSQL and Redis)
 
 ## Quick start
 
 ```bash
 npm install
 Copy-Item .env.example .env
-docker compose up -d db
+docker compose up -d db redis
 npm run prisma:generate
 npm run prisma:migrate:deploy
 npm run dev
@@ -46,10 +46,10 @@ curl http://localhost:3000/api/v1/health
 
 ## Database
 
-Docker Compose runs PostgreSQL 17 on host port `5433` (port `5432` is often occupied by a local PostgreSQL installation).
+Docker Compose runs PostgreSQL 17 on host port `5433` (port `5432` is often occupied by a local PostgreSQL installation) and Redis 7 on host port `6380`.
 
 ```bash
-docker compose up -d db
+docker compose up -d db redis
 npm run prisma:migrate:deploy
 ```
 
@@ -57,16 +57,19 @@ Environment variables live in `.env`; see `.env.example`. The database URL must 
 
 Payments use the mock provider by default. `PAYMENT_WEBHOOK_SECRET` signs webhook bodies with HMAC-SHA256; the signature is sent in `x-mock-signature`. Production startup rejects a missing payment webhook secret.
 
-Integration tests use a separate database. Create `jew_test`, apply migrations, then run the suite:
+Background jobs use `REDIS_URL` (default `redis://localhost:6380`). `JOBS_ENABLED=true` starts the BullMQ workers and schedulers; set it to `false` for API-only processes without Redis. Notification email uses a logging mock by default, WhatsApp is disabled, and the mock metal price provider is rejected in production. Job intervals are controlled by `QUOTATION_EXPIRY_INTERVAL_MINUTES`, `METAL_RATE_SYNC_INTERVAL_MINUTES` and `NOTIFICATION_SWEEP_INTERVAL_MINUTES`.
+
+Integration tests use a separate database and live Redis. Create `jew_test`, apply migrations, then run the suite:
 
 ```bash
+docker compose up -d db redis
 docker exec jew-back-db psql -U jew -d postgres -c "CREATE DATABASE jew_test"
 $env:DATABASE_URL='postgresql://jew:jew_dev_password@localhost:5433/jew_test?schema=public'
 npm run prisma:migrate:deploy
 npm run test:integration
 ```
 
-Override the default test database with `TEST_DATABASE_URL`.
+Override the default test database with `TEST_DATABASE_URL` and the default Redis with `TEST_REDIS_URL`.
 
 ## Current API surface
 
@@ -86,6 +89,8 @@ Override the default test database with `TEST_DATABASE_URL`.
 - Dashboard orders: list/detail, status transitions, customer and internal pricing data
 - Production: generated tasks, manager assignment and history, employee task updates and image attachments
 - Employee tasks: assigned task list/detail under `/api/v1/employee/tasks`
+- Notifications: authenticated inbox, read state and per-type email/WhatsApp preferences
+- Background jobs: notification delivery, quotation expiry, metal rate sync and delivery sweep via Redis/BullMQ
 
 See [API contract](docs/api-contract.md) for request and response details.
 

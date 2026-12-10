@@ -53,6 +53,13 @@ export function createUserRepository(db: PrismaClient): UserRepository {
     findFirstOwner() {
       return db.user.findFirst({ where: { role: 'OWNER' } })
     },
+
+    findActiveByRoles(roles) {
+      return db.user.findMany({
+        where: { role: { in: roles }, isActive: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    },
   }
 }
 

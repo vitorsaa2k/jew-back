@@ -54,7 +54,7 @@ export interface ProductionTaskRecord {
       id: string
       orderNumber: string
       status: OrderStatus
-      customer: { name: string }
+      customer: { id: string; name: string }
     }
   }
   status: ProductionTaskStatus

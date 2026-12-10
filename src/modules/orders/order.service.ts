@@ -17,6 +17,10 @@ import type { QuotationRepository } from '../quotations/quotation.repository.ts'
 import type { PaymentService } from '../payments/payment.service.ts'
 import type { PricingService } from '../pricing/pricing.service.ts'
 import type { ProductionTaskGenerator } from '../production/production-task.types.ts'
+import {
+  noopNotificationPublisher,
+  type NotificationPublisher,
+} from '../notifications/notification.types.ts'
 import { assertOrderTransition } from './order-transitions.ts'
 import { toAdminOrderDto, toOrderDto } from './order.mapper.ts'
 import type { OrderRepository } from './order.repository.ts'
@@ -62,6 +66,7 @@ export interface OrderServiceDeps {
   pricing: PricingService
   paymentService: PaymentService
   production: ProductionTaskGenerator
+  notificationPublisher?: NotificationPublisher
   now?: () => Date
 }
 
@@ -147,6 +152,7 @@ export function createOrderService({
   pricing,
   paymentService,
   production,
+  notificationPublisher = noopNotificationPublisher,
   now = () => new Date(),
 }: OrderServiceDeps): OrderService {
   async function persistWithOrderNumber(
@@ -173,6 +179,28 @@ export function createOrderService({
     await paymentService.initializeForOrder(order)
 
     return (await orders.findById(order.id)) ?? order
+  }
+
+  async function publishStatusChange(order: OrderRecord): Promise<void> {
+    if (order.status === 'READY') {
+      await notificationPublisher.publish({
+        type: 'ORDER_READY',
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerId: order.customerId,
+      })
+      return
+    }
+
+    if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+      await notificationPublisher.publish({
+        type: 'ORDER_STATUS_CHANGED',
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerId: order.customerId,
+        status: order.status,
+      })
+    }
   }
 
   async function listOrders(
@@ -366,6 +394,15 @@ export function createOrderService({
 
       const refreshed = await initializePayment(order)
 
+      await notificationPublisher.publish({
+        type: 'NEW_ORDER',
+        orderId: refreshed.id,
+        orderNumber: refreshed.orderNumber,
+        customerId: refreshed.customerId,
+        total: refreshed.total.toFixed(4),
+        currency: refreshed.currency,
+      })
+
       return toOrderDto(refreshed)
     },
 
@@ -488,6 +525,15 @@ export function createOrderService({
 
       const refreshed = await initializePayment(order)
 
+      await notificationPublisher.publish({
+        type: 'NEW_ORDER',
+        orderId: refreshed.id,
+        orderNumber: refreshed.orderNumber,
+        customerId: refreshed.customerId,
+        total: refreshed.total.toFixed(4),
+        currency: refreshed.currency,
+      })
+
       return toOrderDto(refreshed)
     },
 
@@ -563,6 +609,8 @@ export function createOrderService({
         actorUserId: actor.id,
         reason: input.reason ?? null,
       })
+
+      await publishStatusChange(updated)
 
       if (updated.status === 'CONFIRMED' || updated.status === 'IN_PRODUCTION') {
         await production.ensureTasksForOrder(id)
