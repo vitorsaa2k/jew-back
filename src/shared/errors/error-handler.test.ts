@@ -3,7 +3,12 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
 import { errorHandler } from './error-handler.ts'
-import { InternalError, NotFoundError } from './app-error.ts'
+import {
+  InternalError,
+  NotFoundError,
+  PayloadTooLargeError,
+  RateLimitedError,
+} from './app-error.ts'
 
 interface ErrorBody {
   success: boolean
@@ -24,6 +29,14 @@ function buildApp() {
 
   app.get('/internal', () => {
     throw new InternalError('Unexpected failure')
+  })
+
+  app.get('/payload', () => {
+    throw new PayloadTooLargeError()
+  })
+
+  app.get('/rate-limited', () => {
+    throw new RateLimitedError()
   })
 
   app.get('/http', () => {
@@ -62,6 +75,18 @@ describe('errorHandler', () => {
     expect(response.status).toBe(500)
     const body = (await response.json()) as ErrorBody
     expect(body.error.code).toBe('INTERNAL_ERROR')
+  })
+
+  it('maps payload and rate-limit errors', async () => {
+    const payloadResponse = await buildApp().request('/payload')
+    expect(payloadResponse.status).toBe(413)
+    const payloadBody = (await payloadResponse.json()) as ErrorBody
+    expect(payloadBody.error.code).toBe('PAYLOAD_TOO_LARGE')
+
+    const rateResponse = await buildApp().request('/rate-limited')
+    expect(rateResponse.status).toBe(429)
+    const rateBody = (await rateResponse.json()) as ErrorBody
+    expect(rateBody.error.code).toBe('RATE_LIMITED')
   })
 
   it('maps HTTPException status and message', async () => {

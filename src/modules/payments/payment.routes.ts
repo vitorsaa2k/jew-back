@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
+import { env } from '../../config/env.ts'
 import { successResponse } from '../../shared/http/response.ts'
 import type { AppEnv } from '../../shared/types/hono.ts'
 import { createRequireAuth, createRequirePermission } from '../../shared/middleware/auth.ts'
+import { createRateLimiter } from '../../shared/middleware/rate-limit.ts'
 import { PERMISSIONS } from '../../shared/auth/permissions.ts'
 import { parseJson, parseParams } from '../../shared/validation/validate.ts'
 import type { SessionService } from '../auth/session.service.ts'
@@ -15,8 +17,15 @@ export interface PaymentRouteDeps {
 
 export function createPaymentWebhookRoutes({ paymentService }: Pick<PaymentRouteDeps, 'paymentService'>) {
   const routes = new Hono<AppEnv>()
+  const webhookRateLimit = createRateLimiter({
+    scope: 'payment-webhook',
+    max: env.WEBHOOK_RATE_LIMIT_MAX,
+    windowMs: env.WEBHOOK_RATE_LIMIT_WINDOW_SECONDS * 1_000,
+    trustProxy: env.TRUST_PROXY,
+    enabled: env.RATE_LIMIT_ENABLED && env.NODE_ENV !== 'test',
+  })
 
-  routes.post('/webhook', async (c) => {
+  routes.post('/webhook', webhookRateLimit, async (c) => {
     const rawBody = await c.req.text()
     const headers: Record<string, string | undefined> = {}
 

@@ -10,7 +10,12 @@ import { connectDatabase, disconnectDatabase } from './shared/database/prisma.ts
 
 const deliveryQueue = env.JOBS_ENABLED ? createNotificationDeliveryQueue(env) : null
 const dependencies = createAppDependencies({
-  ...(deliveryQueue ? { notificationDeliveryQueue: deliveryQueue } : {}),
+  ...(deliveryQueue
+    ? {
+        notificationDeliveryQueue: deliveryQueue,
+        redisPing: () => deliveryQueue.ping(),
+      }
+    : {}),
 })
 const app = createApp(dependencies)
 const jobRuntime =

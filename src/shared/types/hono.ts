@@ -13,5 +13,6 @@ export type AppEnv = {
     user: AuthenticatedUser
     optionalUser: AuthenticatedUser | undefined
     sessionId: string
+    requestId: string
   }
 }

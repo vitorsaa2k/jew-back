@@ -239,3 +239,19 @@ Email, WhatsApp and metal-price integrations use small provider interfaces. Deve
 Status: accepted (Phase 7)
 
 `docker-compose.yml` now starts PostgreSQL 17 on host port `5433` and Redis 7 on host port `6380`. Redis uses `maxmemory-policy noeviction` because BullMQ queues must not lose jobs under memory pressure, and a named volume keeps local queue state across restarts. The API image remains separate; Redis is an external dependency configured by `REDIS_URL`.
+
+## ADR-037: Browser origin guard, request IDs and in-memory rate limits
+
+Status: accepted (Phase 8)
+
+Mutating browser requests must carry an `Origin` matching `FRONTEND_URL` or the API origin. This complements SameSite cookies and blocks cross-site form posts without requiring a per-session CSRF token. The payment webhook is exempt because it is server-to-server and already authenticated by HMAC. Requests without an `Origin` are accepted for CLI and service clients.
+
+Every response receives `X-Request-Id` and non-test requests emit structured JSON logs. Login/register and webhook endpoints use fixed-window counters keyed by the socket client IP. `TRUST_PROXY=true` enables forwarded IP headers and must only be used when a trusted proxy overwrites them. The limiter is in-memory and per process; a multi-instance deployment must replace it with a shared Redis-backed limiter. Non-multipart bodies are limited globally, while multipart uploads retain their route-specific file limits.
+
+## ADR-038: Readiness checks and end-to-end integration coverage
+
+Status: accepted (Phase 8)
+
+`GET /health` remains a liveness probe. `GET /health/ready` checks PostgreSQL always and Redis only when `JOBS_ENABLED=true`, so API-only deployments do not require Redis for readiness. Probes have short timeouts and return per-check status in a `503` envelope when a required dependency fails.
+
+Phase 8 adds one cross-module integration test against PostgreSQL that drives the owner, customer, manager and employee journey through HTTP: catalog setup, storefront pricing, checkout, signed webhook, production, delivery, custom request to quotation to order, isolation checks and security middleware. Existing per-module integration tests remain. Batched pricing was reviewed and deferred; ADR-014 remains the governing decision until profiling justifies a cache or batch read layer.

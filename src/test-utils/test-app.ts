@@ -22,6 +22,7 @@ import { createProductionTaskService } from '../modules/production/production-ta
 import { createNotificationService } from '../modules/notifications/notification.service.ts'
 import { createNotificationDeliveryService } from '../modules/notifications/notification-delivery.service.ts'
 import { noopNotificationDeliveryQueue } from '../modules/notifications/notification-delivery.queue.ts'
+import { createReadinessService } from '../modules/health/readiness.service.ts'
 import { createMockEmailProvider } from '../integrations/email/mock-email.provider.ts'
 import { createDisabledWhatsAppProvider } from '../integrations/messaging/disabled-whatsapp.provider.ts'
 import { createMockMetalPriceProvider } from '../integrations/metal-prices/mock-metal-price.provider.ts'
@@ -156,6 +157,9 @@ export function createTestContext() {
     production: productionTaskService,
     notificationPublisher: notificationService,
   })
+  const readinessService = createReadinessService({
+    databasePing: async () => {},
+  })
   const app = createApp({
     authService,
     usersService,
@@ -176,6 +180,7 @@ export function createTestContext() {
     productionTaskService,
     notificationService,
     notificationDeliveryService,
+    readinessService,
   })
 
   return {
@@ -213,6 +218,7 @@ export function createTestContext() {
     productionTaskService,
     notificationService,
     notificationDeliveryService,
+    readinessService,
   }
 }
 

@@ -5,7 +5,7 @@ import { successResponse, errorResponse } from '../../shared/http/response.ts'
 import type { AppEnv } from '../../shared/types/hono.ts'
 import { createRequireAuth, createRequirePermission } from '../../shared/middleware/auth.ts'
 import { PERMISSIONS } from '../../shared/auth/permissions.ts'
-import { ValidationError } from '../../shared/errors/app-error.ts'
+import { ERROR_CODES, ValidationError } from '../../shared/errors/app-error.ts'
 import { parseJson, parseParams, parseQuery } from '../../shared/validation/validate.ts'
 import type { SessionService } from '../auth/session.service.ts'
 import type { ProductionTaskService } from './production-task.service.ts'
@@ -48,7 +48,7 @@ export function createProductionTaskRoutes({
     maxSize: env.STORAGE_MAX_FILE_BYTES + 1_000_000,
     onError: (c) =>
       c.json(
-        errorResponse('VALIDATION_ERROR', 'Uploaded file exceeds the maximum allowed size'),
+        errorResponse(ERROR_CODES.PAYLOAD_TOO_LARGE, 'Uploaded file exceeds the maximum allowed size'),
         413,
       ),
   })

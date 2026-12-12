@@ -606,3 +606,83 @@ npm run dev
 - Add notification administration, resend and dead-letter tooling.
 - Add production due-date reminders and escalation policies.
 - Add shipment tracking, delivery completion and cancellation policies.
+
+## Phase 8 - Integration, security and production hardening
+
+Status: complete (2026-12-09)
+
+### Completed
+
+- Added a cross-module end-to-end integration test covering catalog setup through HTTP, storefront pricing, checkout, signed webhook confirmation, production assignment/completion, delivery, custom request to accepted quotation to order, and ownership isolation.
+- Added request IDs on every response with validated client correlation IDs and structured JSON request/error logging outside tests.
+- Added an origin guard for unsafe browser requests using `FRONTEND_URL` plus same-origin, with an explicit payment-webhook exemption.
+- Added in-memory fixed-window rate limits for login/register and the payment webhook with standard rate-limit headers, `Retry-After`, bounded counter storage and opt-in trusted-proxy IP handling.
+- Added a global non-multipart request body limit while preserving route-specific multipart upload limits.
+- Added `PAYLOAD_TOO_LARGE` and `RATE_LIMITED` error codes and updated upload failures to return `PAYLOAD_TOO_LARGE`.
+- Added production environment guard against `SESSION_COOKIE_SECURE=false`.
+- Added `GET /api/v1/health/ready` with PostgreSQL and optional Redis probes, two-second timeouts and per-check `503` details.
+- Added BullMQ queue ping support for readiness and wired Redis readiness only when `JOBS_ENABLED=true`.
+- Added a Docker runtime `HEALTHCHECK` against the liveness endpoint.
+- Added security middleware tests, readiness tests, environment tests and an authorization/observability block in the E2E test.
+- Performed a performance review: indexes and pagination caps checked; per-variant pricing remains deferred under ADR-014 with the N+1 tradeoff documented.
+- Updated README, architecture, API contract, decisions and `.env.example`.
+
+### Acceptance criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Full customer journey works | Met | Phase 8 E2E test drives catalog, checkout, webhook, production, delivery and custom quotation order. |
+| Cross-customer and role isolation | Met | E2E test asserts other-customer `404` responses and employee dashboard `403`; existing route matrices remain. |
+| Webhooks are verified and idempotent | Met | E2E uses HMAC-signed webhook and duplicate delivery; payment event uniqueness remains enforced. |
+| Request hardening is enforced | Met | Origin guard, rate limiter, body limit and request ID tests pass. |
+| Readiness reflects dependencies | Met | Health tests cover DB ready/down, skipped Redis, Redis down and probe timeout. |
+| Deployment readiness | Met | Docker healthcheck, readiness endpoint and environment documentation added. |
+| API behavior remains compatible | Met | Existing route tests and integration tests pass; new headers/codes are documented. |
+| Performance review recorded | Met | N+1 pricing, indexes, pagination and upload caps documented in architecture. |
+| Documentation is current | Met | README, architecture, API contract, decisions and progress updated. |
+
+### Verification evidence
+
+| Check | Result |
+| --- | --- |
+| `npm run prisma:validate` | Schema valid |
+| `npm run prisma:generate` | Client generated |
+| `npm run typecheck` | Passed |
+| `npm test` | 37 files, 276 tests passed |
+| `npm run test:integration` | 6 files, 18 tests passed against PostgreSQL (and live Redis suite) |
+| `npm run build` | Passed |
+| `docker build -t jew-back:phase8 .` | Passed; runtime install audits 0 vulnerabilities and excludes the Prisma CLI |
+| Docker smoke test | Container reported `healthy`; `/health` and `/health/ready` returned `200`; structured request logs emitted |
+| `npm audit` | Known Prisma CLI dev-only advisories remain (ADR-011); production runtime dependency tree is clean |
+
+### Current endpoints
+
+- Phase 1-7 endpoints remain.
+- `GET /api/v1/health/ready`
+
+### Known limitations
+
+- Rate limits are in-memory and per process; multi-instance deployments need a Redis-backed limiter.
+- Rate limiting trusts forwarded IP headers only when `TRUST_PROXY=true`; a misconfigured proxy can make all clients share one bucket.
+- Origin guard accepts requests without an `Origin` for CLI/service clients; browser protection relies on Origin plus SameSite cookies rather than a per-session CSRF token.
+- Per-variant pricing remains an N+1-style query pattern and is intentionally deferred under ADR-014.
+- Email, WhatsApp and metal-price providers remain mock/disabled as documented in Phase 7.
+- Docker image verification requires Docker; migrations are still applied externally.
+
+### Commands
+
+```bash
+docker compose up -d db redis
+npm run prisma:migrate:deploy
+npm test
+npm run test:integration
+npm run build
+```
+
+### Next phase handoff
+
+- Add a Redis-backed rate limiter before horizontal scaling.
+- Add real email/WhatsApp/metal-price adapters and provider reconciliation.
+- Add profiling-driven pricing cache/batching if catalog traffic grows.
+- Add observability export (metrics/tracing) and alerting around readiness failures.
+- Add shipment tracking, delivery completion and cancellation policies.

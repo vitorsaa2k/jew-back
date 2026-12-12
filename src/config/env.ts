@@ -50,6 +50,24 @@ const envSchema = z
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),
+    RATE_LIMIT_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).default(20),
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).max(3_600).default(60),
+    WEBHOOK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100_000).default(120),
+    WEBHOOK_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).max(3_600).default(60),
+    TRUST_PROXY: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+    REQUEST_BODY_LIMIT_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_024)
+      .max(50_000_000)
+      .default(1_048_576),
     QUOTATION_EXPIRY_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(10),
     METAL_RATE_SYNC_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
     NOTIFICATION_SWEEP_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1440).default(5),
@@ -80,6 +98,14 @@ const envSchema = z
         code: 'custom',
         path: ['METAL_PRICE_PROVIDER'],
         message: 'METAL_PRICE_PROVIDER must not be "mock" in production',
+      })
+    }
+
+    if (value.NODE_ENV === 'production' && value.SESSION_COOKIE_SECURE === false) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_COOKIE_SECURE'],
+        message: 'SESSION_COOKIE_SECURE must not be false in production',
       })
     }
   })

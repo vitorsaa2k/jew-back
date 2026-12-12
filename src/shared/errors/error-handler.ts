@@ -1,8 +1,9 @@
-import type { ErrorHandler } from 'hono'
+import type { Context, ErrorHandler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { ZodError } from 'zod'
 import { env } from '../../config/env.ts'
 import { errorResponse } from '../http/response.ts'
+import type { AppEnv } from '../types/hono.ts'
 import type { ErrorDetail } from '../types/api.ts'
 import { AppError, ERROR_CODES } from './app-error.ts'
 import { isRecordNotFoundError, isUniqueConstraintError } from '../database/prisma-errors.ts'
@@ -20,6 +21,10 @@ function codeForStatus(status: number): string {
       return ERROR_CODES.NOT_FOUND
     case 409:
       return ERROR_CODES.CONFLICT
+    case 413:
+      return ERROR_CODES.PAYLOAD_TOO_LARGE
+    case 429:
+      return ERROR_CODES.RATE_LIMITED
     case 503:
       return ERROR_CODES.SERVICE_UNAVAILABLE
     default:
@@ -69,7 +74,13 @@ export const errorHandler: ErrorHandler = (error, c) => {
     return c.json(errorResponse(ERROR_CODES.NOT_FOUND, 'Resource not found'), 404)
   }
 
-  console.error(`[${c.req.method} ${c.req.path}] Unhandled error`, error)
+  const requestId =
+    (c as Context<AppEnv>).get('requestId') ?? 'unknown'
+
+  console.error(
+    `[${c.req.method} ${c.req.path}] [requestId=${requestId}] Unhandled error`,
+    error,
+  )
 
   const message =
     env.NODE_ENV === 'production'

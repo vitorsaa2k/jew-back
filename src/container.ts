@@ -59,9 +59,12 @@ import { createPaymentProvider } from './integrations/payments/payment-provider.
 import { createEmailProvider } from './integrations/email/email-provider.factory.ts'
 import { createWhatsAppProvider } from './integrations/messaging/whatsapp-provider.factory.ts'
 import { createMetalPriceProvider } from './integrations/metal-prices/metal-price-provider.factory.ts'
+import { createReadinessService } from './modules/health/readiness.service.ts'
+import type { ReadinessService } from './modules/health/readiness.service.ts'
 
 export interface AppDependenciesOptions {
   notificationDeliveryQueue?: NotificationDeliveryQueue
+  redisPing?: () => Promise<unknown>
 }
 
 export interface AppDependencies {
@@ -84,6 +87,7 @@ export interface AppDependencies {
   productionTaskService: ProductionTaskService
   notificationService: NotificationService
   notificationDeliveryService: NotificationDeliveryService
+  readinessService: ReadinessService
 }
 
 export function createAppDependencies(
@@ -150,6 +154,10 @@ export function createAppDependencies(
     production: productionTaskService,
     notificationPublisher,
   })
+  const readinessService = createReadinessService({
+    databasePing: () => prisma.$queryRaw`SELECT 1`,
+    ...(options.redisPing ? { redisPing: options.redisPing } : {}),
+  })
 
   return {
     sessionService,
@@ -197,5 +205,6 @@ export function createAppDependencies(
     productionTaskService,
     notificationService,
     notificationDeliveryService,
+    readinessService,
   }
 }

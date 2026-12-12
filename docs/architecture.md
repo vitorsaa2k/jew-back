@@ -2,9 +2,9 @@
 
 ## Overview
 
-Backend for a single-shop jewelry e-commerce and production management platform. The application is a modular monolith built with Node.js, TypeScript, Hono, PostgreSQL and Prisma.
+Backend for a single-shop jewelry e-commerce and production management platform. The application is a modular monolith built with Node.js, TypeScript, Hono, PostgreSQL, Redis and Prisma.
 
-Current status: Phase 6 (production). Authentication, catalog, pricing, customers, custom requests, quotations, orders, mock payment processing and production tracking are implemented. Notifications are not.
+Current status: Phase 8 complete. Authentication, catalog, pricing, customers, custom requests, quotations, orders, mock payment processing, production tracking, notifications, background jobs, security hardening, readiness checks and end-to-end integration tests are implemented.
 
 ## Stack
 
@@ -15,12 +15,11 @@ Current status: Phase 6 (production). Authentication, catalog, pricing, customer
 | HTTP | Hono 4 + `@hono/node-server` |
 | Database | PostgreSQL 17 |
 | ORM | Prisma 7.10.1 + `@prisma/adapter-pg` |
+| Queue | Redis 7 + BullMQ 6 + ioredis |
 | Validation | Zod 4 |
 | Testing | Vitest 5 |
 | Containers | Docker + Docker Compose |
 | Password hashing | Argon2id |
-
-Redis and BullMQ are intentionally absent until a later phase requires background jobs.
 
 ## Directory layout
 
@@ -52,10 +51,11 @@ src/
 │   ├── database/       # Prisma client lifecycle and error mapping
 │   ├── errors/         # AppError hierarchy + handlers
 │   ├── http/           # response envelope helpers
-│   ├── middleware/     # authentication middleware
+│   ├── middleware/     # auth, request context, origin guard, rate limiting and body limits
 │   ├── money/          # Decimal and currency helpers
 │   ├── types/          # shared API types
 │   └── validation/     # Zod request parsing helpers
+├── integration/        # cross-module end-to-end integration tests
 ├── test-utils/         # in-memory repositories and test app factory
 ├── config/             # validated environment
 ├── generated/prisma/   # generated Prisma client (gitignored)
@@ -78,12 +78,13 @@ Planned domains: `settings`. Integrations belong in `src/integrations/`, backgro
 ## Request lifecycle
 
 1. `server.ts` validates environment, connects to PostgreSQL, starts BullMQ workers and schedulers when jobs are enabled, then starts Hono.
-2. Global middleware: request logger (skipped in tests), security headers, CORS from `FRONTEND_URL`.
+2. Global middleware: request ID and structured request logging (logging skipped in tests), security headers, CORS from `FRONTEND_URL`, browser origin guard for unsafe methods, and a non-multipart request body limit.
 3. Routes are mounted under `/api/v1`.
-4. Handlers validate input with Zod helpers and call services.
-5. Success responses use `{ success: true, data, message }`.
-6. Errors throw `AppError` subclasses and are converted by the centralized `onError` handler.
-7. Unknown routes return the structured `NOT_FOUND` envelope.
+4. Auth, login/register and payment-webhook rate limits run before the affected handlers.
+5. Handlers validate input with Zod helpers and call services.
+6. Success responses use `{ success: true, data, message }`.
+7. Errors throw `AppError` subclasses and are converted by the centralized `onError` handler.
+8. Unknown routes return the structured `NOT_FOUND` envelope.
 
 ## Configuration
 
@@ -108,7 +109,14 @@ Planned domains: `settings`. Integrations belong in `src/integrations/`, backgro
 | `PAYMENT_PROVIDER` | `mock`; defaults to `mock` |
 | `PAYMENT_WEBHOOK_SECRET` | Optional with mock development fallback, minimum 16 characters; required in production |
 | `REDIS_URL` | Redis connection string; defaults to `redis://localhost:6380` |
-| `JOBS_ENABLED` | Boolean; defaults to `true` |
+| `JOBS_ENABLED` | Boolean; defaults to `true`; also controls the Redis readiness probe |
+| `RATE_LIMIT_ENABLED` | Boolean; defaults to `true`; disabled at app level when `NODE_ENV=test` |
+| `AUTH_RATE_LIMIT_MAX` | Integer 1-10000; defaults to `20` |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | Integer 1-3600; defaults to `60` |
+| `WEBHOOK_RATE_LIMIT_MAX` | Integer 1-100000; defaults to `120` |
+| `WEBHOOK_RATE_LIMIT_WINDOW_SECONDS` | Integer 1-3600; defaults to `60` |
+| `TRUST_PROXY` | Boolean; defaults to `false`; enable only behind a trusted proxy that overwrites forwarded IP headers |
+| `REQUEST_BODY_LIMIT_BYTES` | Integer 1024-50000000; defaults to `1048576` |
 | `QUOTATION_EXPIRY_INTERVAL_MINUTES` | Integer 1-1440; defaults to `10` |
 | `METAL_RATE_SYNC_INTERVAL_MINUTES` | Integer 1-1440; defaults to `30` |
 | `NOTIFICATION_SWEEP_INTERVAL_MINUTES` | Integer 1-1440; defaults to `5` |
@@ -256,21 +264,44 @@ Database-level invariants:
 - Default integration database: `jew_test` on port `5433`. Override it with `TEST_DATABASE_URL`.
 - Integration tests also use live Redis on port `6380`. Override it with `TEST_REDIS_URL`.
 - Run `npm run test:integration` after applying migrations to the test database and starting Redis.
+- `src/integration/phase8.integration.test.ts` covers the owner/customer/staff journey: catalog setup through APIs, storefront pricing, checkout, signed webhook confirmation, production assignment and completion, delivery, custom request to accepted quotation to order, cross-customer isolation and security middleware behavior.
+- Security middleware has focused unit tests in `src/shared/middleware/security.test.ts`; readiness logic and health routes are tested in `src/modules/health/readiness.test.ts`.
 
 ## Security baseline
 
 - CORS restricted to `FRONTEND_URL` with credentials enabled.
+- Unsafe browser requests must carry an `Origin` matching `FRONTEND_URL` or the API origin. Unknown origins and `Origin: null` return `403`; the server-to-server payment webhook is exempt.
 - Hono `secureHeaders` applied globally.
-- Passwords use Argon2id; sessions use HMAC-hashed random tokens in HttpOnly cookies.
+- Passwords use Argon2id; sessions use HMAC-hashed random tokens in HttpOnly cookies. Production rejects `SESSION_COOKIE_SECURE=false`; cookies are Secure by default in production.
 - Role permissions are enforced server-side by middleware.
+- Login/register and payment-webhook endpoints use in-memory fixed-window rate limits. `429` responses include `Retry-After`; limits are disabled at app level during tests. Client IPs come from the socket unless `TRUST_PROXY=true`, in which case forwarded headers must be set by a trusted proxy.
+- Non-multipart bodies are limited by `REQUEST_BODY_LIMIT_BYTES`; uploads use magic-byte validation and the per-file storage limit.
 - Public catalog endpoints hide inactive, unpublished and archived records by default.
 - Frontend-provided prices and permissions are never trusted.
-- Payment webhooks require an HMAC-SHA256 signature in constant-time comparison.
+- Payment webhooks require an HMAC-SHA256 signature in constant-time comparison; events are idempotent.
+- Attachment downloads require the owner or a manager and are never served from a public static directory.
 - Internal errors are hidden in production responses.
+
+## Observability and readiness
+
+- Every response includes `X-Request-Id`. A client-supplied value is accepted only when it matches a short safe character set; otherwise the API generates a UUID.
+- Non-test environments emit one structured JSON log line per request with request ID, method, path, status, duration and user ID when authenticated. Unhandled errors include the request ID.
+- `GET /api/v1/health` is a liveness probe and does not query dependencies.
+- `GET /api/v1/health/ready` checks PostgreSQL with `SELECT 1` and checks Redis only when `JOBS_ENABLED=true`. Each probe has a two-second timeout; any required failure returns `503 SERVICE_UNAVAILABLE` with the failed checks.
+- The Docker runtime image has a `HEALTHCHECK` against the liveness endpoint.
+
+## Performance review
+
+- Indexes cover foreign keys, status/date filters, order numbers, payment provider IDs, notification inbox queries and delivery sweeps.
+- Pagination is capped at 100 for most lists and 50 order lines; storefront price sorting is capped at 1000 matching products.
+- Price calculation is still performed per variant on product reads (ADR-014). This is a known N+1-style query pattern. Phase 8 reviewed the workload and kept the current design because rates and rules are indexed, traffic is single-shop, and batching would add cache invalidation and consistency complexity. Revisit with profiling data or a cache layer.
+- Readiness probes use short timeouts so an unhealthy dependency cannot hang the endpoint.
+- Full end-to-end evidence lives in `src/integration/phase8.integration.test.ts`.
 
 ## Docker
 
 - `docker-compose.yml` runs PostgreSQL (`postgres:17-alpine`) on host port `5433` and Redis 7 on host port `6380`, each with a named volume and healthcheck.
 - `Dockerfile` builds the API in three stages: dependencies, build (`prisma generate` + `tsc`), production runtime.
 - The runtime image contains compiled JavaScript and production dependencies only.
+- The runtime image exposes a `HEALTHCHECK` against `/api/v1/health`; use `/api/v1/health/ready` for orchestrator readiness.
 - Migrations are applied from the host or CI with `npm run prisma:migrate:deploy`; the runtime image does not ship the Prisma CLI.

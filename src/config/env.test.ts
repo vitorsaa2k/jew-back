@@ -41,6 +41,34 @@ describe('loadEnv', () => {
     expect(env.EMAIL_FROM).toBe('no-reply@example.com')
     expect(env.WHATSAPP_PROVIDER).toBe('disabled')
     expect(env.METAL_PRICE_PROVIDER).toBe('mock')
+    expect(env.RATE_LIMIT_ENABLED).toBe(true)
+    expect(env.AUTH_RATE_LIMIT_MAX).toBe(20)
+    expect(env.AUTH_RATE_LIMIT_WINDOW_SECONDS).toBe(60)
+    expect(env.WEBHOOK_RATE_LIMIT_MAX).toBe(120)
+    expect(env.WEBHOOK_RATE_LIMIT_WINDOW_SECONDS).toBe(60)
+    expect(env.TRUST_PROXY).toBe(false)
+    expect(env.REQUEST_BODY_LIMIT_BYTES).toBe(1_048_576)
+  })
+
+  it('parses security limits', () => {
+    const env = loadEnv({
+      ...validEnv,
+      RATE_LIMIT_ENABLED: 'false',
+      AUTH_RATE_LIMIT_MAX: '5',
+      AUTH_RATE_LIMIT_WINDOW_SECONDS: '30',
+      WEBHOOK_RATE_LIMIT_MAX: '500',
+      WEBHOOK_RATE_LIMIT_WINDOW_SECONDS: '10',
+      TRUST_PROXY: 'true',
+      REQUEST_BODY_LIMIT_BYTES: '2048',
+    })
+
+    expect(env.RATE_LIMIT_ENABLED).toBe(false)
+    expect(env.AUTH_RATE_LIMIT_MAX).toBe(5)
+    expect(env.AUTH_RATE_LIMIT_WINDOW_SECONDS).toBe(30)
+    expect(env.WEBHOOK_RATE_LIMIT_MAX).toBe(500)
+    expect(env.WEBHOOK_RATE_LIMIT_WINDOW_SECONDS).toBe(10)
+    expect(env.TRUST_PROXY).toBe(true)
+    expect(env.REQUEST_BODY_LIMIT_BYTES).toBe(2048)
   })
 
   it('parses background job and notification settings', () => {
@@ -136,6 +164,30 @@ describe('loadEnv', () => {
 
   it('rejects an invalid FRONTEND_URL', () => {
     expect(() => loadEnv({ ...validEnv, FRONTEND_URL: 'not-a-url' })).toThrow(/FRONTEND_URL/)
+  })
+
+  it('rejects insecure cookies in production', () => {
+    expect(() =>
+      loadEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        PAYMENT_WEBHOOK_SECRET: 'b'.repeat(16),
+        METAL_PRICE_PROVIDER: 'disabled',
+        SESSION_COOKIE_SECURE: 'false',
+      }),
+    ).toThrow(/SESSION_COOKIE_SECURE/)
+  })
+
+  it('rejects invalid security limits', () => {
+    expect(() => loadEnv({ ...validEnv, AUTH_RATE_LIMIT_MAX: '0' })).toThrow(
+      /AUTH_RATE_LIMIT_MAX/,
+    )
+    expect(() => loadEnv({ ...validEnv, WEBHOOK_RATE_LIMIT_WINDOW_SECONDS: '0' })).toThrow(
+      /WEBHOOK_RATE_LIMIT_WINDOW_SECONDS/,
+    )
+    expect(() => loadEnv({ ...validEnv, REQUEST_BODY_LIMIT_BYTES: '10' })).toThrow(
+      /REQUEST_BODY_LIMIT_BYTES/,
+    )
   })
 
   it('rejects a short SESSION_SECRET', () => {

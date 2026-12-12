@@ -21,11 +21,14 @@ npm run prisma:migrate:deploy
 npm run dev
 ```
 
-Health check:
+Health checks:
 
 ```bash
 curl http://localhost:3000/api/v1/health
+curl http://localhost:3000/api/v1/health/ready
 ```
+
+`/health` is a liveness probe. `/health/ready` checks PostgreSQL and, when `JOBS_ENABLED=true`, Redis; it returns `503` when a required dependency is unavailable.
 
 ## Scripts
 
@@ -59,6 +62,8 @@ Payments use the mock provider by default. `PAYMENT_WEBHOOK_SECRET` signs webhoo
 
 Background jobs use `REDIS_URL` (default `redis://localhost:6380`). `JOBS_ENABLED=true` starts the BullMQ workers and schedulers; set it to `false` for API-only processes without Redis. Notification email uses a logging mock by default, WhatsApp is disabled, and the mock metal price provider is rejected in production. Job intervals are controlled by `QUOTATION_EXPIRY_INTERVAL_MINUTES`, `METAL_RATE_SYNC_INTERVAL_MINUTES` and `NOTIFICATION_SWEEP_INTERVAL_MINUTES`.
 
+Request hardening is enabled by default. Mutating browser requests must carry an `Origin` matching `FRONTEND_URL`; the payment webhook is exempt because it is server-to-server. Login/register and webhook endpoints have in-memory fixed-window rate limits controlled by `RATE_LIMIT_ENABLED`, `AUTH_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_SECONDS`, `WEBHOOK_RATE_LIMIT_MAX` and `WEBHOOK_RATE_LIMIT_WINDOW_SECONDS`. Non-multipart request bodies are limited by `REQUEST_BODY_LIMIT_BYTES`; uploads keep their dedicated file limit. Every response includes `X-Request-Id`, and requests can supply their own correlation ID. Rate limits are per process; a multi-instance deployment should use a shared Redis-backed limiter. Client IPs come from the socket unless `TRUST_PROXY=true`, which must only be used behind a proxy that overwrites forwarded IP headers.
+
 Integration tests use a separate database and live Redis. Create `jew_test`, apply migrations, then run the suite:
 
 ```bash
@@ -73,7 +78,7 @@ Override the default test database with `TEST_DATABASE_URL` and the default Redi
 
 ## Current API surface
 
-- Health: `GET /api/v1/health`
+- Health: `GET /api/v1/health` (liveness), `GET /api/v1/health/ready` (PostgreSQL and optional Redis readiness)
 - Auth: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`
 - Employees: `POST`, `GET /api/v1/employees`, `PATCH /api/v1/employees/:id`
 - Materials: public read, manager writes, purity management
@@ -101,7 +106,7 @@ docker build -t jew-back:latest .
 docker run --rm -p 3000:3000 --env-file .env jew-back:latest
 ```
 
-Migrations are not applied by the runtime image. Run `npm run prisma:migrate:deploy` from the host or CI before starting the container.
+Migrations are not applied by the runtime image. Run `npm run prisma:migrate:deploy` from the host or CI before starting the container. The image includes a `HEALTHCHECK` against `/api/v1/health`; use `/api/v1/health/ready` in your orchestrator readiness probe.
 
 ## Documentation
 

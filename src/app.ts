@@ -1,9 +1,11 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { logger } from 'hono/logger'
 import { secureHeaders } from 'hono/secure-headers'
 import { env } from './config/env.ts'
-import { healthRoutes } from './modules/health/health.routes.ts'
+import { createHealthRoutes } from './modules/health/health.routes.ts'
+import { createRequestContext } from './shared/middleware/request-context.ts'
+import { createOriginGuard } from './shared/middleware/origin-guard.ts'
+import { createRequestBodyLimit } from './shared/middleware/request-body-limit.ts'
 import { createAuthRoutes } from './modules/auth/auth.routes.ts'
 import { createEmployeeRoutes } from './modules/users/users.routes.ts'
 import { createMaterialRoutes } from './modules/materials/material.routes.ts'
@@ -39,24 +41,42 @@ import type { AppEnv } from './shared/types/hono.ts'
 export function createApp(dependencies: AppDependencies = createAppDependencies()) {
   const app = new Hono<AppEnv>()
 
-  if (env.NODE_ENV !== 'test') {
-    app.use('*', logger())
-  }
-
+  app.use('*', createRequestContext({ nodeEnv: env.NODE_ENV }))
   app.use('*', secureHeaders())
   app.use(
     '*',
     cors({
       origin: env.FRONTEND_URL,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+      exposeHeaders: [
+        'X-Request-Id',
+        'Retry-After',
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+      ],
       credentials: true,
       maxAge: 86400,
     }),
   )
+  app.use(
+    '*',
+    createOriginGuard({
+      allowedOrigins: [env.FRONTEND_URL],
+      exemptPaths: ['/api/v1/payments/webhook'],
+    }),
+  )
+  app.use(
+    '*',
+    createRequestBodyLimit({ maxSize: env.REQUEST_BODY_LIMIT_BYTES }),
+  )
 
   const api = new Hono<AppEnv>()
-  api.route('/health', healthRoutes)
+  api.route(
+    '/health',
+    createHealthRoutes({ readinessService: dependencies.readinessService }),
+  )
   api.route(
     '/auth',
     createAuthRoutes({

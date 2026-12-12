@@ -7,6 +7,8 @@ export const ERROR_CODES = {
   FORBIDDEN: 'FORBIDDEN',
   NOT_FOUND: 'NOT_FOUND',
   CONFLICT: 'CONFLICT',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  RATE_LIMITED: 'RATE_LIMITED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
   DATABASE_ERROR: 'DATABASE_ERROR',
   SERVICE_UNAVAILABLE: 'SERVICE_UNAVAILABLE',
@@ -66,6 +68,18 @@ export class ConflictError extends AppError {
 export class InternalError extends AppError {
   constructor(message = 'Internal server error') {
     super(message, 500, ERROR_CODES.INTERNAL_ERROR)
+  }
+}
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message = 'Request payload is too large') {
+    super(message, 413, ERROR_CODES.PAYLOAD_TOO_LARGE)
+  }
+}
+
+export class RateLimitedError extends AppError {
+  constructor(message = 'Too many requests. Try again later.') {
+    super(message, 429, ERROR_CODES.RATE_LIMITED)
   }
 }
 

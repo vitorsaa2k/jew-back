@@ -28,6 +28,7 @@ interface Logger {
 
 export interface NotificationDeliveryQueueHandle extends NotificationDeliveryQueue {
   waitUntilReady(): Promise<void>
+  ping(): Promise<boolean>
   close(): Promise<void>
 }
 
@@ -100,6 +101,12 @@ export function createNotificationDeliveryQueue(env: Env): NotificationDeliveryQ
 
     async waitUntilReady() {
       await queue.waitUntilReady()
+    },
+
+    async ping() {
+      const client = await queue.getBackend().connection.client
+      await client.info()
+      return true
     },
 
     async close() {

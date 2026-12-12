@@ -33,7 +33,7 @@ All responses are JSON. Dates use ISO 8601 UTC strings. Monetary, metal-weight, 
 }
 ```
 
-`details` is present for validation failures and omitted otherwise.
+`details` is present for validation failures and for readiness failures; it is omitted otherwise.
 
 ## Error codes
 
@@ -44,11 +44,21 @@ All responses are JSON. Dates use ISO 8601 UTC strings. Monetary, metal-weight, 
 | `FORBIDDEN` | 403 | Authenticated but not allowed |
 | `NOT_FOUND` | 404 | Resource or route does not exist |
 | `CONFLICT` | 409 | State conflict, duplicate resource |
+| `PAYLOAD_TOO_LARGE` | 413 | Request body or uploaded file exceeds the configured limit |
+| `RATE_LIMITED` | 429 | Too many requests for the endpoint |
 | `INTERNAL_ERROR` | 500 | Unexpected server failure |
 | `DATABASE_ERROR` | 500 | Reserved for mapped database failures |
-| `SERVICE_UNAVAILABLE` | 503 | Dependency unavailable, such as a missing metal rate |
+| `SERVICE_UNAVAILABLE` | 503 | Dependency unavailable, such as a missing metal rate or failed readiness probe |
 
 Internal error messages are replaced with `Internal server error` when `NODE_ENV=production`.
+
+## Request hardening
+
+- Every response includes `X-Request-Id`. Clients may send `X-Request-Id` with 1-128 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` or `-`; invalid values are replaced.
+- Mutating browser requests (`POST`, `PUT`, `PATCH`, `DELETE`) must send an `Origin` matching `FRONTEND_URL` or the API origin. Unknown origins and `Origin: null` return `403 FORBIDDEN`. The payment webhook is exempt.
+- Login and registration share an in-memory rate limit; the payment webhook has its own limit. Exceeded limits return `429 RATE_LIMITED` with `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers. Limits are per process and disabled at app level in the test environment. Client IPs come from the socket unless `TRUST_PROXY=true`; only enable it behind a proxy that overwrites forwarded IP headers.
+- Non-multipart request bodies are limited to `REQUEST_BODY_LIMIT_BYTES` (1 MiB by default). Multipart uploads use the dedicated storage/file limits and return `413 PAYLOAD_TOO_LARGE` when exceeded.
+- CORS allows the configured frontend origin with credentials and exposes the request ID, retry and rate-limit headers.
 
 ## Permissions
 
@@ -90,6 +100,46 @@ Response `200`:
     "timestamp": "2026-11-24T19:13:26.633Z"
   },
   "message": "Service is healthy"
+}
+```
+
+### GET /api/v1/health/ready
+
+Readiness check. Queries PostgreSQL with `SELECT 1`. When `JOBS_ENABLED=true`, also checks Redis through the BullMQ queue connection. Each probe has a two-second timeout.
+
+Response `200` when ready:
+
+```json
+{
+  "success": true,
+  "data": {
+    "ready": true,
+    "checks": {
+      "database": "ok",
+      "redis": "ok"
+    },
+    "checkedAt": "2026-12-09T00:00:00.000Z"
+  },
+  "message": "Service is ready"
+}
+```
+
+`redis` is `skipped` when jobs are disabled. A failed required dependency returns `503`:
+
+```json
+{
+  "success": false,
+  "error": {
+    "code": "SERVICE_UNAVAILABLE",
+    "message": "Service is not ready",
+    "details": [
+      {
+        "path": "database",
+        "message": "Dependency is unavailable",
+        "code": "SERVICE_UNAVAILABLE"
+      }
+    ]
+  }
 }
 ```
 
